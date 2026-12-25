@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let captureService = ScreenCaptureKitService()
     private let renderer = AnnotationRenderer()
     private let exporter = ImageExporter()
+    private let ocrService = VisionTextRecognitionService()
     private let hotkeyManager = GlobalHotkeyManager()
     private let launchAtLoginManager = LaunchAtLoginManager()
 
@@ -232,6 +233,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                             format: format
                         )
                     },
+                    onQuickSave: { [weak self] display, cropRect, annotations, format in
+                        self?.quickSaveFlattened(
+                            captured: display,
+                            cropRect: cropRect,
+                            annotations: annotations,
+                            format: format
+                        )
+                    },
+                    onOCR: { [weak self] display, cropRect, redactions in
+                        self?.extractTextOCR(captured: display, cropRect: cropRect, redactions: redactions)
+                    },
                     onDismiss: { [weak self] in
                         self?.overlayController = nil
                     }
@@ -355,6 +367,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             savePanel.allowedContentTypes = [format.utType]
             savePanel.canCreateDirectories = true
             savePanel.isExtensionHidden = false
+            if let rememberedDirectory = exporter.validatedSaveDirectory(
+                from: self.state.preferences.lastSaveDirectoryPath
+            ) {
+                savePanel.directoryURL = rememberedDirectory
+            }
             savePanel.makeKeyAndOrderFront(nil)
 
             let response = await savePanel.begin()
@@ -373,6 +390,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     try encodedData.write(to: destinationURL, options: .atomic)
                 }.value
 
+                self.state.preferences.lastSaveDirectoryPath = destinationURL
+                    .deletingLastPathComponent()
+                    .resolvingSymlinksInPath()
+                    .standardizedFileURL
+                    .path
+
                 let message = "Guardado · \(format.displayName)"
                 self.state.lastStatusMessage = message
                 self.showToast(
@@ -383,6 +406,141 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             } catch {
                 self.presentErrorAlert(
                     title: "No se pudo guardar el archivo",
+                    message: error.localizedDescription
+                )
+            }
+        }
+    }
+
+    func quickSaveFlattened(
+        captured: CapturedDisplay,
+        cropRect: CGRect,
+        annotations: [AnnotationItem],
+        format: ExportFormat
+    ) {
+        guard let saveDirectory = exporter.validatedSaveDirectory(
+            from: state.preferences.lastSaveDirectoryPath
+        ) else {
+            // First time or previously chosen folder is unavailable: fall back seamlessly to NSSavePanel.
+            saveFlattened(
+                captured: captured,
+                cropRect: cropRect,
+                annotations: annotations,
+                format: format
+            )
+            return
+        }
+
+        let screenFrame = captured.screenFrame
+        let scaleFactor = captured.scaleFactor
+        let quality = state.preferences.compressionQuality
+        let saveDirectoryPath = saveDirectory.path
+        let renderer = self.renderer
+        let exporter = self.exporter
+
+        teardownOverlay()
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+
+            do {
+                _ = try await Task.detached(priority: .userInitiated) {
+                    defer { renderer.releaseCachedResources() }
+                    let flattened = try renderer.render(
+                        baseImage: captured.image,
+                        displaySize: captured.logicalSize,
+                        cropRect: cropRect,
+                        annotations: annotations
+                    )
+                    let encodedData = try exporter.encode(
+                        flattened,
+                        format: format,
+                        quality: quality,
+                        scaleFactor: scaleFactor
+                    )
+                    // Exclusive POSIX write (O_DIRECTORY | O_NOFOLLOW + O_CREAT | O_EXCL | O_NOFOLLOW, 0600)
+                    // prevents TOCTOU clobbering and symlink-swap attacks.
+                    return try exporter.writeExclusively(
+                        encodedData,
+                        toDirectoryPath: saveDirectoryPath,
+                        format: format
+                    )
+                }.value
+
+                let message = "Guardado rápido · \(format.displayName)"
+                self.state.lastStatusMessage = message
+                self.showToast(
+                    message: message,
+                    symbol: "arrow.down.circle.fill",
+                    onScreenFrame: screenFrame
+                )
+            } catch {
+                self.presentErrorAlert(
+                    title: "No se pudo guardar el archivo",
+                    message: error.localizedDescription
+                )
+            }
+        }
+    }
+
+    func extractTextOCR(
+        captured: CapturedDisplay,
+        cropRect: CGRect,
+        redactions: [AnnotationItem]
+    ) {
+        let screenFrame = captured.screenFrame
+        let renderer = self.renderer
+        let exporter = self.exporter
+        let ocrService = self.ocrService
+
+        teardownOverlay()
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+
+            do {
+                let recognizedText = try await Task.detached(priority: .userInitiated) {
+                    defer { renderer.releaseCachedResources() }
+                    // Render user redactions (.solid / .blur) before OCR so censored secrets
+                    // can NEVER be extracted to the clipboard.
+                    let redactedCrop = try renderer.render(
+                        baseImage: captured.image,
+                        displaySize: captured.logicalSize,
+                        cropRect: cropRect,
+                        annotations: redactions
+                    )
+                    return try ocrService.recognizeText(in: redactedCrop)
+                }.value
+
+                let trimmed = recognizedText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    let copied = exporter.copyTextToClipboard(trimmed)
+                    if copied {
+                        let message = "Texto copiado (OCR)"
+                        self.state.lastStatusMessage = message
+                        self.showToast(
+                            message: message,
+                            symbol: "text.viewfinder",
+                            onScreenFrame: screenFrame
+                        )
+                    } else {
+                        self.presentErrorAlert(
+                            title: "Error al copiar",
+                            message: "No se pudo copiar el texto extraído al portapapeles."
+                        )
+                    }
+                } else {
+                    let message = "Sin texto detectado"
+                    self.state.lastStatusMessage = message
+                    self.showToast(
+                        message: message,
+                        symbol: "text.viewfinder",
+                        onScreenFrame: screenFrame
+                    )
+                }
+            } catch {
+                self.presentErrorAlert(
+                    title: "Error al extraer texto (OCR)",
                     message: error.localizedDescription
                 )
             }

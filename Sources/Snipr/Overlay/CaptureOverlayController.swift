@@ -23,12 +23,15 @@ final class CaptureOverlayController {
     private var panel: OverlayPanel?
     private var hostingView: NSHostingView<AnyView>?
     private var keyMonitor: Any?
+    private var resignActiveObserver: NSObjectProtocol?
 
     private var currentDisplay: CapturedDisplay?
     private var session: OverlaySession?
 
     private var onCopy: ((CapturedDisplay, CGRect, [AnnotationItem]) -> Void)?
     private var onSave: ((CapturedDisplay, CGRect, [AnnotationItem], ExportFormat) -> Void)?
+    private var onQuickSave: ((CapturedDisplay, CGRect, [AnnotationItem], ExportFormat) -> Void)?
+    private var onOCR: ((CapturedDisplay, CGRect, [AnnotationItem]) -> Void)?
     private var onDismiss: (() -> Void)?
 
     var isPresented: Bool {
@@ -40,6 +43,8 @@ final class CaptureOverlayController {
         preferences: CapturePreferences,
         onCopy: @escaping (CapturedDisplay, CGRect, [AnnotationItem]) -> Void,
         onSave: @escaping (CapturedDisplay, CGRect, [AnnotationItem], ExportFormat) -> Void,
+        onQuickSave: @escaping (CapturedDisplay, CGRect, [AnnotationItem], ExportFormat) -> Void,
+        onOCR: @escaping (CapturedDisplay, CGRect, [AnnotationItem]) -> Void,
         onDismiss: (() -> Void)? = nil
     ) {
         dismiss()
@@ -49,6 +54,8 @@ final class CaptureOverlayController {
         self.session = session
         self.onCopy = onCopy
         self.onSave = onSave
+        self.onQuickSave = onQuickSave
+        self.onOCR = onOCR
         self.onDismiss = onDismiss
 
         let overlayPanel = OverlayPanel(
@@ -72,6 +79,8 @@ final class CaptureOverlayController {
             session: session,
             onCopy: { [weak self] in self?.triggerCopy() },
             onSave: { [weak self] in self?.triggerSave() },
+            onQuickSave: { [weak self] in self?.triggerQuickSave() },
+            onOCR: { [weak self] in self?.triggerOCR() },
             onCancel: { [weak self] in self?.dismiss() }
         )
 
@@ -84,6 +93,7 @@ final class CaptureOverlayController {
         self.hostingView = hosting
 
         installKeyMonitor()
+        installResignActiveObserver()
 
         // Activate so keyboard shortcuts work immediately without clicking inside the overlay.
         NSApplication.shared.activate()
@@ -94,6 +104,10 @@ final class CaptureOverlayController {
 
     /// Closes the overlay and explicitly releases every reference to the frozen `CGImage`.
     func dismiss() {
+        if let observer = resignActiveObserver {
+            NotificationCenter.default.removeObserver(observer)
+            resignActiveObserver = nil
+        }
         if let monitor = keyMonitor {
             NSEvent.removeMonitor(monitor)
             keyMonitor = nil
@@ -118,11 +132,22 @@ final class CaptureOverlayController {
         session = nil
         onCopy = nil
         onSave = nil
+        onQuickSave = nil
+        onOCR = nil
         onDismiss = nil
         dismissCallback?()
     }
 
     // MARK: - Actions
+
+    private func commitPendingEdits(in session: OverlaySession) {
+        if session.isEditingText {
+            session.commitTextEdit()
+        }
+        if session.draftAnnotation != nil {
+            session.commitAnnotation()
+        }
+    }
 
     private func triggerCopy() {
         guard let display = currentDisplay,
@@ -130,9 +155,7 @@ final class CaptureOverlayController {
               let copyHandler = onCopy
         else { return }
 
-        if session.draftAnnotation != nil {
-            session.commitAnnotation()
-        }
+        commitPendingEdits(in: session)
         let cropRect = session.exportCropRect
         let annotations = session.history.items
         copyHandler(display, cropRect, annotations)
@@ -144,16 +167,58 @@ final class CaptureOverlayController {
               let saveHandler = onSave
         else { return }
 
-        if session.draftAnnotation != nil {
-            session.commitAnnotation()
-        }
+        commitPendingEdits(in: session)
         let cropRect = session.exportCropRect
         let annotations = session.history.items
         let format = session.selectedExportFormat
         saveHandler(display, cropRect, annotations, format)
     }
 
-    // MARK: - Keyboard Shortcut Monitor
+    private func triggerQuickSave() {
+        guard let display = currentDisplay,
+              let session = session,
+              let quickSaveHandler = onQuickSave
+        else { return }
+
+        commitPendingEdits(in: session)
+        let cropRect = session.exportCropRect
+        let annotations = session.history.items
+        let format = session.selectedExportFormat
+        quickSaveHandler(display, cropRect, annotations, format)
+    }
+
+    private func triggerOCR() {
+        guard let display = currentDisplay,
+              let session = session,
+              let ocrHandler = onOCR
+        else { return }
+
+        commitPendingEdits(in: session)
+        let cropRect = session.exportCropRect
+        // Pass every redaction annotation (.blur / .solid) so OCR NEVER extracts
+        // passwords, API keys, or PII that the user has redacted on screen.
+        let redactions = session.history.items.filter { item in
+            if case .blur = item.kind { return true }
+            return false
+        }
+        ocrHandler(display, cropRect, redactions)
+    }
+
+    // MARK: - Keyboard Shortcut & Focus Security Monitors
+
+    private func installResignActiveObserver() {
+        // Dismiss cleanly if another app steals focus (e.g. Cmd+Tab) so keystrokes can
+        // never be typed blindly into hidden apps behind the .screenSaver overlay.
+        resignActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.dismiss()
+            }
+        }
+    }
 
     private func installKeyMonitor() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -165,6 +230,23 @@ final class CaptureOverlayController {
     /// Returns `true` when the key event was consumed by the overlay.
     private func handleKeyDown(_ event: NSEvent) -> Bool {
         guard let session else { return false }
+
+        // While the inline text editor is active, respect active IME composition first,
+        // and only intercept Escape (cancel) and Return/Enter (commit).
+        if session.isEditingText {
+            if let textView = panel?.firstResponder as? NSTextView, textView.hasMarkedText() {
+                return false
+            }
+            if event.keyCode == 53 {
+                session.cancelTextEdit()
+                return true
+            }
+            if event.keyCode == 36 || event.keyCode == 76 {
+                session.commitTextEdit()
+                return true
+            }
+            return false
+        }
 
         let modifiers = event.modifierFlags
             .intersection(.deviceIndependentFlagsMask)
@@ -184,12 +266,20 @@ final class CaptureOverlayController {
 
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
 
-        // Command + Shift + Z: Redo
-        if modifiers == [.command, .shift] && key == "z" {
-            if !session.isInteracting {
-                session.redo()
+        // Command + Shift shortcuts
+        if modifiers == [.command, .shift] {
+            switch key {
+            case "z":
+                if !session.isInteracting {
+                    session.redo()
+                }
+                return true
+            case "s":
+                triggerQuickSave()
+                return true
+            default:
+                return false
             }
-            return true
         }
 
         // Command shortcuts
@@ -211,7 +301,7 @@ final class CaptureOverlayController {
             }
         }
 
-        // Single-key tool switches (no modifiers, or Shift for uppercase letters).
+        // Single-key tool switches & actions (no modifiers, or Shift for uppercase letters).
         // Ignored while actively dragging so mid-stroke tool changes cannot strand a draft.
         if (modifiers.isEmpty || modifiers == .shift) && !session.isInteracting {
             switch key {
@@ -227,11 +317,20 @@ final class CaptureOverlayController {
             case "h":
                 session.selectTool(.highlighter)
                 return true
+            case "n":
+                session.selectTool(.step)
+                return true
+            case "t":
+                session.selectTool(.text)
+                return true
             case "b":
                 session.selectTool(.blur)
                 return true
             case "v":
                 session.selectTool(.select)
+                return true
+            case "o":
+                triggerOCR()
                 return true
             default:
                 return false

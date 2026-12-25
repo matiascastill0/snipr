@@ -13,12 +13,18 @@ struct SelectionAndCanvasView: View {
     @Bindable var session: OverlaySession
     let onCopy: () -> Void
     let onSave: () -> Void
+    let onQuickSave: () -> Void
+    let onOCR: () -> Void
     let onCancel: () -> Void
 
-    @State private var toolbarSize: CGSize = CGSize(width: 680, height: 44)
+    @State private var toolbarSize: CGSize = CGSize(width: 760, height: 44)
     @State private var isDraggingCanvas = false
     @State private var isMovingSelection = false
+    @State private var didHandleClickTool = false
+    @State private var pendingStepLocation: CGPoint?
+    @State private var pendingTextLocation: CGPoint?
     @State private var activeResizeHandle: OverlaySession.ResizeHandle?
+    @FocusState private var isTextFieldFocused: Bool
 
     private static let overlayCoordinateSpace = "SniprOverlaySpace"
 
@@ -62,12 +68,20 @@ struct SelectionAndCanvasView: View {
                 selectionChrome(for: rect)
             }
 
+            // 6.5. Inline floating frosted-glass text editor
+            if let textEdit = session.activeTextEdit {
+                inlineTextEditor(for: textEdit)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
+            }
+
             // 7. Frosted-glass floating toolbar (shown once selection is complete)
             if session.phase == .editing, let rect = session.selectionRect {
                 FloatingToolbarView(
                     session: session,
                     onCopy: onCopy,
                     onSave: onSave,
+                    onQuickSave: onQuickSave,
+                    onOCR: onOCR,
                     onCancel: onCancel
                 )
                 .onGeometryChange(for: CGSize.self) { proxy in
@@ -141,11 +155,121 @@ struct SelectionAndCanvasView: View {
                 style: StrokeStyle(lineWidth: lineWidth * 3.6, lineCap: .round, lineJoin: .round)
             )
 
+        case .step(let center, let number):
+            drawStep(center: center, number: number, item: item, in: &context)
+
+        case .text(let origin, let content, let fontSize):
+            drawText(origin: origin, content: content, fontSize: fontSize, item: item, in: &context)
+
         case .blur(let origin, let end, let style):
             let rect = AnnotationKind.normalizedRect(from: origin, to: end)
             guard rect.width >= 2, rect.height >= 2 else { return }
             drawBlurPreview(id: item.id, in: rect, style: style, isDraft: isDraft, context: &context)
         }
+    }
+
+    private func drawStep(
+        center: CGPoint,
+        number: Int,
+        item: AnnotationItem,
+        in context: inout GraphicsContext
+    ) {
+        let clampedNumber = min(max(number, 1), 999)
+        let radius: CGFloat
+        switch item.strokeWidth {
+        case .thin: radius = 11.0
+        case .medium: radius = 13.5
+        case .thick: radius = 16.0
+        }
+
+        let isLightFill = (item.color == .white || item.color == .yellow)
+        let circleRect = CGRect(
+            x: center.x - radius,
+            y: center.y - radius,
+            width: radius * 2.0,
+            height: radius * 2.0
+        )
+        let circlePath = Path(ellipseIn: circleRect)
+
+        // Filled circle with subtle depth shadow matching AnnotationRenderer.
+        context.drawLayer { layer in
+            layer.addFilter(.shadow(color: Color.black.opacity(0.25), radius: 2.5, x: 0, y: 1.5))
+            layer.fill(circlePath, with: .color(swiftUIColor(for: item.color)))
+        }
+
+        // Crisp 1.5pt contrasting rim.
+        let rimColor: Color = isLightFill ? Color.black.opacity(0.28) : Color.white.opacity(0.94)
+        context.stroke(
+            Path(ellipseIn: circleRect.insetBy(dx: 0.75, dy: 0.75)),
+            with: .color(rimColor),
+            lineWidth: 1.5
+        )
+
+        // Centered bold rounded numeral.
+        let label = "\(clampedNumber)"
+        let fontScale: CGFloat
+        switch label.count {
+        case 1: fontScale = 1.15
+        case 2: fontScale = 0.96
+        default: fontScale = 0.76
+        }
+
+        let numeralColor: Color = isLightFill
+            ? Color(red: 20.0 / 255.0, green: 20.0 / 255.0, blue: 22.0 / 255.0)
+            : .white
+
+        let resolved = context.resolve(
+            Text(label)
+                .font(.system(size: radius * fontScale, weight: .bold, design: .rounded))
+                .foregroundStyle(numeralColor)
+        )
+        context.draw(resolved, at: center, anchor: .center)
+    }
+
+    private func drawText(
+        origin: CGPoint,
+        content: String,
+        fontSize: CGFloat,
+        item: AnnotationItem,
+        in context: inout GraphicsContext
+    ) {
+        let sanitized = AnnotationKind.sanitizeText(content)
+        guard !sanitized.isEmpty else { return }
+
+        let safeFontSize = fontSize.isFinite ? min(max(fontSize, 10.0), 72.0) : 18.0
+        let resolved = context.resolve(
+            Text(sanitized)
+                .font(.system(size: safeFontSize, weight: .semibold))
+                .foregroundStyle(swiftUIColor(for: item.color))
+        )
+        let textSize = resolved.measure(
+            in: CGSize(width: display.logicalSize.width, height: display.logicalSize.height)
+        )
+        guard textSize.width > 0, textSize.height > 0 else { return }
+
+        let horizontalPadding: CGFloat = 6.0
+        let verticalPadding: CGFloat = 3.0
+        let cornerRadius: CGFloat = 5.0
+
+        let pillRect = CGRect(
+            x: origin.x,
+            y: origin.y,
+            width: ceil(textSize.width) + horizontalPadding * 2.0,
+            height: ceil(textSize.height) + verticalPadding * 2.0
+        )
+
+        let backdropColor: Color = (item.color == .black)
+            ? Color.white.opacity(0.88)
+            : Color(red: 18.0 / 255.0, green: 18.0 / 255.0, blue: 22.0 / 255.0, opacity: 0.78)
+
+        let pillPath = Path(roundedRect: pillRect, cornerRadius: cornerRadius)
+        context.fill(pillPath, with: .color(backdropColor))
+
+        context.draw(
+            resolved,
+            at: CGPoint(x: origin.x + horizontalPadding, y: origin.y + verticalPadding),
+            anchor: .topLeading
+        )
     }
 
     private func drawArrow(
@@ -413,7 +537,25 @@ struct SelectionAndCanvasView: View {
             session.updateSelection(to: value.location)
 
         case .editing:
-            if session.activeTool == .select {
+            // Clicking anywhere on the canvas while inline text is open commits it cleanly.
+            if session.isEditingText {
+                if !didHandleClickTool {
+                    didHandleClickTool = true
+                    session.commitTextEdit()
+                }
+                return
+            }
+
+            if didHandleClickTool {
+                // Keep updating step position until mouse release so a drag places only one step.
+                if session.activeTool == .step {
+                    pendingStepLocation = value.location
+                }
+                return
+            }
+
+            switch session.activeTool {
+            case .select:
                 if !isMovingSelection {
                     guard let rect = session.selectionRect, rect.contains(value.startLocation) else {
                         return
@@ -423,7 +565,16 @@ struct SelectionAndCanvasView: View {
                     session.beginMoveSelection()
                 }
                 session.updateMoveSelection(translation: value.translation)
-            } else {
+
+            case .step:
+                didHandleClickTool = true
+                pendingStepLocation = value.startLocation
+
+            case .text:
+                didHandleClickTool = true
+                pendingTextLocation = value.startLocation
+
+            case .rectangle, .arrow, .pen, .highlighter, .blur:
                 if !isDraggingCanvas {
                     isDraggingCanvas = true
                     session.beginAnnotation(at: value.startLocation)
@@ -449,19 +600,129 @@ struct SelectionAndCanvasView: View {
                 isDraggingCanvas = false
                 session.commitAnnotation()
             }
+            if didHandleClickTool {
+                didHandleClickTool = false
+                if let stepLocation = pendingStepLocation {
+                    pendingStepLocation = nil
+                    session.placeStep(at: stepLocation)
+                } else if let textLocation = pendingTextLocation {
+                    pendingTextLocation = nil
+                    session.beginTextEdit(at: textLocation)
+                }
+            }
         }
     }
 
     private func updateCanvasCursor(at location: CGPoint) {
         if activeResizeHandle != nil { return }
-        if session.phase == .editing && session.activeTool == .select {
+        guard session.phase == .editing else {
+            NSCursor.crosshair.set()
+            return
+        }
+
+        switch session.activeTool {
+        case .select:
             if let rect = session.selectionRect, rect.contains(location) {
                 NSCursor.openHand.set()
             } else {
                 NSCursor.arrow.set()
             }
-        } else {
+        case .text:
+            NSCursor.iBeam.set()
+        default:
             NSCursor.crosshair.set()
+        }
+    }
+
+    // MARK: - Inline Floating Frosted-Glass Text Editor
+
+    private func inlineTextEditor(for edit: OverlaySession.ActiveTextEdit) -> some View {
+        let isDarkText = edit.color == .black
+        let maxFieldWidth = min(420.0, max(180.0, display.logicalSize.width - 32.0))
+        let clampedX = min(max(edit.origin.x, 12.0), max(12.0, display.logicalSize.width - 210.0))
+        let clampedY = min(max(edit.origin.y, 12.0), max(12.0, display.logicalSize.height - 52.0))
+
+        let textBinding = Binding<String>(
+            get: { session.activeTextEdit?.text ?? "" },
+            set: { newValue in
+                guard session.activeTextEdit != nil else { return }
+                if newValue.count > AnnotationKind.maxTextLength {
+                    session.activeTextEdit?.text = String(newValue.prefix(AnnotationKind.maxTextLength))
+                } else {
+                    session.activeTextEdit?.text = newValue
+                }
+            }
+        )
+
+        return HStack(spacing: 6) {
+            TextField("Escribe…", text: textBinding)
+                .textFieldStyle(.plain)
+                .font(.system(size: edit.fontSize, weight: .semibold))
+                .foregroundStyle(swiftUIColor(for: edit.color))
+                .focused($isTextFieldFocused)
+                .frame(minWidth: 110, maxWidth: maxFieldWidth)
+                .fixedSize(horizontal: true, vertical: false)
+
+            Text("↵")
+                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(isDarkText ? Color.black.opacity(0.45) : Color.white.opacity(0.55))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(isDarkText ? Color.black.opacity(0.08) : Color.white.opacity(0.14))
+                }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(isDarkText ? Color.white.opacity(0.76) : Color.black.opacity(0.52))
+                }
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(
+                            isDarkText ? Color.black.opacity(0.22) : Color.white.opacity(0.32),
+                            lineWidth: 1
+                        )
+                }
+        }
+        .shadow(color: .black.opacity(0.28), radius: 10, x: 0, y: 4)
+        .environment(\.colorScheme, isDarkText ? .light : .dark)
+        .offset(x: clampedX, y: clampedY)
+        .onHover { inside in
+            if inside {
+                NSCursor.iBeam.set()
+            }
+        }
+        .onAppear {
+            Task { @MainActor in
+                isTextFieldFocused = true
+            }
+        }
+        .onChange(of: session.activeTextEdit?.origin) { _, newOrigin in
+            if newOrigin != nil {
+                Task { @MainActor in
+                    isTextFieldFocused = true
+                }
+            }
+        }
+        .onChange(of: session.activeTextEdit?.color) { _, _ in
+            if session.isEditingText {
+                Task { @MainActor in
+                    isTextFieldFocused = true
+                }
+            }
+        }
+        .onChange(of: session.activeTextEdit?.fontSize) { _, _ in
+            if session.isEditingText {
+                Task { @MainActor in
+                    isTextFieldFocused = true
+                }
+            }
         }
     }
 

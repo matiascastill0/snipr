@@ -7,14 +7,16 @@ struct FloatingToolbarView: View {
     @Bindable var session: OverlaySession
     let onCopy: () -> Void
     let onSave: () -> Void
+    let onQuickSave: () -> Void
+    let onOCR: () -> Void
     let onCancel: () -> Void
 
     private static let orderedTools: [AnnotationTool] = [
-        .rectangle, .arrow, .pen, .highlighter, .blur, .select
+        .rectangle, .arrow, .pen, .highlighter, .step, .text, .blur, .select
     ]
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
             toolStrip
 
             toolbarDivider
@@ -60,7 +62,7 @@ struct FloatingToolbarView: View {
     // MARK: - Tool Strip
 
     private var toolStrip: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 2) {
             ForEach(Self.orderedTools) { tool in
                 ToolbarIconButton(
                     symbolName: tool.symbolName,
@@ -109,8 +111,17 @@ struct FloatingToolbarView: View {
                         }
                 }
                 .buttonStyle(.plain)
-                .help("Grosor \(width.label)")
+                .help(strokeWidthTooltip(for: width))
             }
+        }
+    }
+
+    private func strokeWidthTooltip(for width: StrokeWidth) -> String {
+        switch session.activeTool {
+        case .step, .text:
+            return "Tamaño \(width.label)"
+        default:
+            return "Grosor \(width.label)"
         }
     }
 
@@ -205,11 +216,23 @@ struct FloatingToolbarView: View {
             .help("Formato de exportación")
 
             ToolbarIconButton(
+                symbolName: "text.viewfinder",
+                isSelected: false,
+                tooltip: "Extraer texto · OCR offline (O)"
+            ) {
+                onOCR()
+            }
+
+            ToolbarIconButton(
                 symbolName: "square.and.arrow.down",
                 isSelected: false,
-                tooltip: "Guardar como \(session.selectedExportFormat.displayName) (⌘S)"
+                tooltip: "Guardar como \(session.selectedExportFormat.displayName) (⌘S · ⇧⌘S rápido)"
             ) {
-                onSave()
+                if NSEvent.modifierFlags.contains(.shift) {
+                    onQuickSave()
+                } else {
+                    onSave()
+                }
             }
 
             Button(action: onCopy) {

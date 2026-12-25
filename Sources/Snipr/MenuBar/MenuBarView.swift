@@ -15,9 +15,13 @@ struct MenuBarView: View {
         ("A", "Flecha"),
         ("P", "Lápiz"),
         ("H", "Resaltar"),
+        ("N", "Pasos"),
+        ("T", "Texto"),
         ("B", "Ocultar"),
+        ("O", "OCR"),
         ("⌘C", "Copiar"),
         ("⌘S", "Guardar"),
+        ("⇧⌘S", "Guardado rápido"),
         ("Esc", "Cerrar")
     ]
 
@@ -55,7 +59,7 @@ struct MenuBarView: View {
             Text("Snipr")
                 .font(.system(size: 15, weight: .semibold))
 
-            Text("v1.0")
+            Text("v1.1")
                 .font(.system(size: 10.5, weight: .medium, design: .rounded))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 6)
