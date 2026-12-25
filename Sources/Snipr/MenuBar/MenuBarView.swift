@@ -1,0 +1,295 @@
+import SniprCore
+import SwiftUI
+
+/// Compact, Apple-minimalist menu bar popover for Snipr.
+struct MenuBarView: View {
+    @Bindable var state: SniprState
+    let onStartCapture: () -> Void
+    let onOpenPermissions: () -> Void
+    let onQuit: () -> Void
+
+    private static let shortcuts: [(keys: String, label: String)] = [
+        ("R", "Cuadro"),
+        ("A", "Flecha"),
+        ("P", "Lápiz"),
+        ("H", "Resaltar"),
+        ("B", "Ocultar"),
+        ("⌘C", "Copiar"),
+        ("⌘S", "Guardar"),
+        ("Esc", "Cerrar")
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            headerSection
+
+            primaryCaptureButton
+
+            if !state.hasScreenPermission {
+                permissionBanner
+            }
+
+            preferencesSection
+
+            shortcutsCheatSheet
+
+            Divider()
+                .opacity(0.6)
+
+            footerSection
+        }
+        .padding(14)
+        .frame(width: 288)
+    }
+
+    // MARK: - Header
+
+    private var headerSection: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "camera.viewfinder")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+
+            Text("Snipr")
+                .font(.system(size: 15, weight: .semibold))
+
+            Text("v1.0")
+                .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background {
+                    Capsule(style: .continuous)
+                        .fill(Color.primary.opacity(0.07))
+                }
+
+            Spacer()
+        }
+    }
+
+    // MARK: - Primary Capture CTA
+
+    private var primaryCaptureButton: some View {
+        Button(action: onStartCapture) {
+            HStack(spacing: 8) {
+                Image(systemName: "viewfinder")
+                    .font(.system(size: 13.5, weight: .semibold))
+
+                Text(state.isCapturing ? "Capturando…" : "Nueva captura")
+                    .font(.system(size: 13, weight: .semibold))
+
+                Spacer()
+
+                Text("⌘⇧2")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
+                    .background {
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(Color.white.opacity(0.22))
+                    }
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color(red: 0.04, green: 0.52, blue: 1.0))
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(state.isCapturing)
+    }
+
+    // MARK: - Screen Recording Permission Banner
+
+    private var permissionBanner: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.orange)
+                    .padding(.top, 1)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Permiso de pantalla requerido")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text("Activa Snipr en Grabación de Pantalla para capturar.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Button(action: onOpenPermissions) {
+                HStack {
+                    Spacer()
+                    Text("Abrir Ajustes del Sistema")
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Spacer()
+                }
+                .padding(.vertical, 5)
+                .background {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.orange.opacity(0.16))
+                }
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.orange)
+        }
+        .padding(10)
+        .background {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.orange.opacity(0.09))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color.orange.opacity(0.26), lineWidth: 0.75)
+                }
+        }
+    }
+
+    // MARK: - Preferences
+
+    private var preferencesSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("PREFERENCIAS")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .tracking(0.6)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Formato predeterminado")
+                    .font(.system(size: 12, weight: .medium))
+
+                Picker("Formato", selection: $state.preferences.defaultFormat) {
+                    ForEach(ExportFormat.allCases) { format in
+                        Text(format.displayName).tag(format)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+
+            if state.preferences.defaultFormat.supportsLossyQuality {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Calidad")
+                            .font(.system(size: 12, weight: .medium))
+                        Spacer()
+                        Text("\(Int(round(state.preferences.compressionQuality * 100)))%")
+                            .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Slider(value: $state.preferences.compressionQuality, in: 0.5...1.0, step: 0.05)
+                        .controlSize(.small)
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Estilo de Blur")
+                    .font(.system(size: 12, weight: .medium))
+
+                Picker("Estilo de Blur", selection: $state.preferences.blurStyle) {
+                    ForEach(BlurStyle.allCases) { style in
+                        Text(style.displayName).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+
+            Toggle(isOn: $state.preferences.showCursorInCapture) {
+                Text("Incluir cursor")
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+        }
+        .padding(10)
+        .background {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(0.04))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
+                }
+        }
+        .animation(.easeInOut(duration: 0.18), value: state.preferences.defaultFormat)
+    }
+
+    // MARK: - Compact Keyboard Shortcuts Cheat-Sheet
+
+    private var shortcutsCheatSheet: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text("ATAJOS EN CAPTURA")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .tracking(0.6)
+
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: 8),
+                    GridItem(.flexible(), spacing: 8)
+                ],
+                alignment: .leading,
+                spacing: 6
+            ) {
+                ForEach(Self.shortcuts, id: \.keys) { item in
+                    HStack(spacing: 6) {
+                        Text(item.keys)
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.primary.opacity(0.85))
+                            .frame(minWidth: 24)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 2)
+                            .background {
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .fill(Color.primary.opacity(0.08))
+                            }
+
+                        Text(item.label)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Footer
+
+    private var footerSection: some View {
+        HStack {
+            if let message = state.lastStatusMessage {
+                Text(message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else {
+                Text("Captura nativa · 0% CPU en reposo")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            Button(action: onQuit) {
+                HStack(spacing: 4) {
+                    Text("Salir")
+                        .font(.system(size: 12, weight: .medium))
+                    Text("⌘Q")
+                        .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .keyboardShortcut("q", modifiers: .command)
+        }
+    }
+}
