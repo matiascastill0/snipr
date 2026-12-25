@@ -1,6 +1,8 @@
+import AppKit
 import CoreGraphics
 import CoreImage
 import CoreImage.CIFilterBuiltins
+import CoreText
 import Foundation
 import os
 
@@ -166,7 +168,7 @@ public final class AnnotationRenderer: AnnotationRendering, @unchecked Sendable 
                 )
                 hasDrawnPrecedingContent = true
 
-            case .rectangle, .arrow, .pen, .highlighter:
+            case .rectangle, .arrow, .pen, .highlighter, .step, .text:
                 context.saveGState()
                 // Flip into top-left crop-local logical points:
                 // 1. Shift logical display coords by -effectiveCropOrigin
@@ -395,7 +397,8 @@ public final class AnnotationRenderer: AnnotationRendering, @unchecked Sendable 
         let (bytesPerRow, rowOverflow) = width.multipliedReportingOverflow(by: 4)
         guard !rowOverflow else { return nil }
         let (totalBytes, totalOverflow) = height.multipliedReportingOverflow(by: bytesPerRow)
-        guard !totalOverflow, totalBytes <= Self.maxCPUBufferBytes else { return nil }
+        let allowedBytes = (style == .gaussian) ? (Self.maxCPUBufferBytes / 3) : Self.maxCPUBufferBytes
+        guard !totalOverflow, totalBytes <= allowedBytes else { return nil }
 
         var buffer = [UInt8](repeating: 0, count: totalBytes)
         let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue
@@ -607,6 +610,12 @@ public final class AnnotationRenderer: AnnotationRendering, @unchecked Sendable 
                 in: context
             )
 
+        case let .step(center, number):
+            drawStep(center: center, number: number, item: item, in: context)
+
+        case let .text(origin, content, fontSize):
+            drawText(origin: origin, content: content, fontSize: fontSize, item: item, in: context)
+
         case .blur:
             break
         }
@@ -618,6 +627,7 @@ public final class AnnotationRenderer: AnnotationRendering, @unchecked Sendable 
         item: AnnotationItem,
         in context: CGContext
     ) {
+        guard origin.x.isFinite, origin.y.isFinite, end.x.isFinite, end.y.isFinite else { return }
         let rect = AnnotationKind.normalizedRect(from: origin, to: end)
         guard rect.width > 0 || rect.height > 0 else { return }
 
@@ -648,10 +658,11 @@ public final class AnnotationRenderer: AnnotationRendering, @unchecked Sendable 
         item: AnnotationItem,
         in context: CGContext
     ) {
+        guard start.x.isFinite, start.y.isFinite, end.x.isFinite, end.y.isFinite else { return }
         let dx = end.x - start.x
         let dy = end.y - start.y
         let length = hypot(dx, dy)
-        guard length >= 1.0 else { return }
+        guard length.isFinite, length >= 1.0 else { return }
 
         let ux = dx / length
         let uy = dy / length
@@ -706,9 +717,10 @@ public final class AnnotationRenderer: AnnotationRendering, @unchecked Sendable 
         lineWidth: CGFloat,
         in context: CGContext
     ) {
-        guard let first = points.first else { return }
+        let finitePoints = points.filter { $0.x.isFinite && $0.y.isFinite }
+        guard let first = finitePoints.first else { return }
 
-        if points.count == 1 {
+        if finitePoints.count == 1 {
             let radius = lineWidth * 0.5
             let dotRect = CGRect(
                 x: first.x - radius,
@@ -724,17 +736,17 @@ public final class AnnotationRenderer: AnnotationRendering, @unchecked Sendable 
         let path = CGMutablePath()
         path.move(to: first)
 
-        if points.count == 2 {
-            path.addLine(to: points[1])
+        if finitePoints.count == 2 {
+            path.addLine(to: finitePoints[1])
         } else {
-            let firstMid = midpoint(first, points[1])
+            let firstMid = midpoint(first, finitePoints[1])
             path.addLine(to: firstMid)
 
-            for index in 1..<(points.count - 1) {
-                let mid = midpoint(points[index], points[index + 1])
-                path.addQuadCurve(to: mid, control: points[index])
+            for index in 1..<(finitePoints.count - 1) {
+                let mid = midpoint(finitePoints[index], finitePoints[index + 1])
+                path.addQuadCurve(to: mid, control: finitePoints[index])
             }
-            path.addLine(to: points[points.count - 1])
+            path.addLine(to: finitePoints[finitePoints.count - 1])
         }
 
         context.setStrokeColor(color)
@@ -747,5 +759,222 @@ public final class AnnotationRenderer: AnnotationRendering, @unchecked Sendable 
 
     private func midpoint(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
         CGPoint(x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5)
+    }
+
+    // MARK: - Step Badge & Text Rendering (CoreText)
+
+    private func drawStep(
+        center: CGPoint,
+        number: Int,
+        item: AnnotationItem,
+        in context: CGContext
+    ) {
+        guard center.x.isFinite, center.y.isFinite else { return }
+
+        let clampedNumber = min(max(number, 1), 999)
+        let radius: CGFloat
+        switch item.strokeWidth {
+        case .thin: radius = 11.0
+        case .medium: radius = 13.5
+        case .thick: radius = 16.0
+        }
+
+        let isLightFill = (item.color == .white || item.color == .yellow)
+        let circleRect = CGRect(
+            x: center.x - radius,
+            y: center.y - radius,
+            width: radius * 2.0,
+            height: radius * 2.0
+        )
+
+        // Filled circular badge with a subtle drop shadow for depth over busy backgrounds.
+        context.saveGState()
+        context.setShadow(
+            offset: CGSize(width: 0, height: -1.5),
+            blur: 2.5,
+            color: CGColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: 0.25)
+        )
+        context.setFillColor(item.color.cgColor)
+        context.fillEllipse(in: circleRect)
+        context.restoreGState()
+
+        // Crisp 1.5pt contrasting outline around the badge perimeter.
+        let outlineColor = isLightFill
+            ? CGColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: 0.28)
+            : CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.94)
+        context.saveGState()
+        context.setStrokeColor(outlineColor)
+        context.setLineWidth(1.5)
+        context.strokeEllipse(in: circleRect.insetBy(dx: 0.75, dy: 0.75))
+        context.restoreGState()
+
+        // Contrasting bold SF Pro Rounded numeral centered visually inside the circle.
+        let textColor = isLightFill
+            ? CGColor(srgbRed: 20.0 / 255.0, green: 20.0 / 255.0, blue: 22.0 / 255.0, alpha: 1.0)
+            : CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+
+        let label = "\(clampedNumber)"
+        let baseFontScale: CGFloat
+        switch label.count {
+        case 1: baseFontScale = 1.15
+        case 2: baseFontScale = 0.96
+        default: baseFontScale = 0.76
+        }
+
+        var fontSize = radius * baseFontScale
+        guard var line = makeCTLine(
+            text: label,
+            font: makeStepFont(size: fontSize),
+            color: textColor
+        ) else {
+            return
+        }
+
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        var leading: CGFloat = 0
+        var typographicWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+        let maxLabelWidth = radius * 1.65
+        if typographicWidth > maxLabelWidth, typographicWidth > 0 {
+            fontSize *= (maxLabelWidth / typographicWidth)
+            if let resizedLine = makeCTLine(
+                text: label,
+                font: makeStepFont(size: fontSize),
+                color: textColor
+            ) {
+                line = resizedLine
+                typographicWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+            }
+        }
+
+        // Flip locally into unflipped glyph space at `center` so CoreText glyphs render right-side-up.
+        context.saveGState()
+        context.translateBy(x: center.x, y: center.y)
+        context.scaleBy(x: 1.0, y: -1.0)
+        context.textMatrix = .identity
+        context.textPosition = .zero
+
+        let imageBounds = CTLineGetImageBounds(line, context)
+        let visualMidX: CGFloat
+        let visualMidY: CGFloat
+        if !imageBounds.isNull,
+           !imageBounds.isEmpty,
+           imageBounds.midX.isFinite,
+           imageBounds.midY.isFinite
+        {
+            visualMidX = imageBounds.midX
+            visualMidY = imageBounds.midY
+        } else {
+            visualMidX = typographicWidth * 0.5
+            visualMidY = (ascent - descent) * 0.5
+        }
+
+        context.textPosition = CGPoint(x: -visualMidX, y: -visualMidY)
+        CTLineDraw(line, context)
+        context.restoreGState()
+    }
+
+    private func drawText(
+        origin: CGPoint,
+        content: String,
+        fontSize: CGFloat,
+        item: AnnotationItem,
+        in context: CGContext
+    ) {
+        guard origin.x.isFinite, origin.y.isFinite else { return }
+
+        let sanitized = AnnotationKind.sanitizeText(content)
+        guard !sanitized.isEmpty else { return }
+
+        let safeFontSize = fontSize.isFinite ? min(max(fontSize, 10.0), 72.0) : 18.0
+        let font = makeTextFont(size: safeFontSize)
+        guard let line = makeCTLine(text: sanitized, font: font, color: item.color.cgColor) else {
+            return
+        }
+
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        var leading: CGFloat = 0
+        let typographicWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+        guard typographicWidth.isFinite,
+              typographicWidth > 0,
+              ascent.isFinite,
+              descent.isFinite,
+              (ascent + descent) > 0
+        else {
+            return
+        }
+
+        let textWidth = ceil(typographicWidth)
+        let textHeight = ceil(ascent + descent)
+        let horizontalPadding: CGFloat = 6.0
+        let verticalPadding: CGFloat = 3.0
+        let cornerRadius: CGFloat = 5.0
+
+        let pillRect = CGRect(
+            x: origin.x,
+            y: origin.y,
+            width: textWidth + horizontalPadding * 2.0,
+            height: textHeight + verticalPadding * 2.0
+        )
+
+        // Sleek high-contrast rounded backdrop pill so text stays crisp over any screenshot.
+        let backdropColor: CGColor = (item.color == .black)
+            ? CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.88)
+            : CGColor(srgbRed: 18.0 / 255.0, green: 18.0 / 255.0, blue: 22.0 / 255.0, alpha: 0.78)
+
+        context.saveGState()
+        let clampedRadius = min(cornerRadius, min(pillRect.width, pillRect.height) * 0.5)
+        let pillPath = CGPath(
+            roundedRect: pillRect,
+            cornerWidth: clampedRadius,
+            cornerHeight: clampedRadius,
+            transform: nil
+        )
+        context.setFillColor(backdropColor)
+        context.addPath(pillPath)
+        context.fillPath()
+        context.restoreGState()
+
+        // Flip locally at the text baseline so CoreText glyphs render right-side-up.
+        let baselineX = origin.x + horizontalPadding
+        let baselineY = origin.y + verticalPadding + ascent
+
+        context.saveGState()
+        context.translateBy(x: baselineX, y: baselineY)
+        context.scaleBy(x: 1.0, y: -1.0)
+        context.textMatrix = .identity
+        context.textPosition = .zero
+        CTLineDraw(line, context)
+        context.restoreGState()
+    }
+
+    private func makeStepFont(size: CGFloat) -> CTFont {
+        let baseFont = NSFont.systemFont(ofSize: size, weight: .bold)
+        if let roundedDescriptor = baseFont.fontDescriptor.withDesign(.rounded),
+           let roundedFont = NSFont(descriptor: roundedDescriptor, size: size)
+        {
+            return roundedFont as CTFont
+        }
+        return baseFont as CTFont
+    }
+
+    private func makeTextFont(size: CGFloat) -> CTFont {
+        NSFont.systemFont(ofSize: size, weight: .semibold) as CTFont
+    }
+
+    private func makeCTLine(text: String, font: CTFont, color: CGColor) -> CTLine? {
+        let attributes: [CFString: Any] = [
+            kCTFontAttributeName: font,
+            kCTForegroundColorAttributeName: color
+        ]
+        guard let attributed = CFAttributedStringCreate(
+            kCFAllocatorDefault,
+            text as CFString,
+            attributes as CFDictionary
+        ) else {
+            return nil
+        }
+        return CTLineCreateWithAttributedString(attributed)
     }
 }

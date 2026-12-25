@@ -58,11 +58,17 @@ public final class LaunchAtLoginManager: LaunchAtLoginManaging, Sendable {
     }
 
     public func isInstalledInApplicationsFolder() -> Bool {
-        let bundlePath = Bundle.main.bundleURL.standardizedFileURL.path
+        let parentPath = Bundle.main.bundleURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+            .deletingLastPathComponent()
+            .path
         let userApplications = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Applications", isDirectory: true)
-            .standardizedFileURL.path
-        return bundlePath.hasPrefix("/Applications/") || bundlePath.hasPrefix(userApplications + "/")
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+            .path
+        return parentPath == "/Applications" || parentPath == userApplications
     }
 
     @MainActor

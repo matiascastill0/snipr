@@ -80,3 +80,20 @@ public extension ImageExporting {
         copyToClipboard(image, scaleFactor: 1.0)
     }
 }
+
+/// Errors thrown by the on-device OCR pipeline.
+public enum OCRError: LocalizedError, Sendable {
+    case recognitionFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .recognitionFailed(let detail):
+            return "No se pudo extraer texto de la imagen: \(detail)"
+        }
+    }
+}
+
+/// Performs 100% offline on-device text recognition (OCR) on a `CGImage`.
+public protocol TextRecognizing: Sendable {
+    func recognizeText(in image: CGImage) throws -> String
+}

@@ -53,6 +53,8 @@ public enum AnnotationTool: String, CaseIterable, Identifiable, Sendable {
     case arrow
     case pen
     case highlighter
+    case step
+    case text
     case blur
 
     public var id: String { rawValue }
@@ -64,6 +66,8 @@ public enum AnnotationTool: String, CaseIterable, Identifiable, Sendable {
         case .arrow: return "Flecha"
         case .pen: return "Lápiz"
         case .highlighter: return "Resaltador"
+        case .step: return "Pasos"
+        case .text: return "Texto"
         case .blur: return "Ocultar"
         }
     }
@@ -75,6 +79,8 @@ public enum AnnotationTool: String, CaseIterable, Identifiable, Sendable {
         case .arrow: return "arrow.up.right"
         case .pen: return "pencil.tip"
         case .highlighter: return "highlighter"
+        case .step: return "1.circle"
+        case .text: return "textformat"
         case .blur: return "checkerboard.rectangle"
         }
     }
@@ -86,6 +92,8 @@ public enum AnnotationTool: String, CaseIterable, Identifiable, Sendable {
         case .arrow: return "A"
         case .pen: return "P"
         case .highlighter: return "H"
+        case .step: return "N"
+        case .text: return "T"
         case .blur: return "B"
         }
     }
@@ -179,7 +187,51 @@ public enum AnnotationKind: Equatable, Sendable {
     case arrow(start: CGPoint, end: CGPoint)
     case pen(points: [CGPoint])
     case highlighter(points: [CGPoint])
+    case step(center: CGPoint, number: Int)
+    case text(origin: CGPoint, content: String, fontSize: CGFloat)
     case blur(origin: CGPoint, end: CGPoint, style: BlurStyle)
+
+    /// Maximum sanitized text length allowed for `.text` annotations (grapheme clusters).
+    public static let maxTextLength = 240
+    /// Hard cap on Unicode scalars to neutralize combining-mark ("Zalgo") layout DoS attacks.
+    public static let maxTextScalarCount = 480
+
+    /// Strips C0/C1 controls, Unicode Bidi spoofing controls, and line/paragraph separators,
+    /// then enforces strict scalar and grapheme caps to keep CoreText/SwiftUI layout safe.
+    public static func sanitizeText(_ raw: String) -> String {
+        var keptScalars = String.UnicodeScalarView()
+        keptScalars.reserveCapacity(min(raw.unicodeScalars.count, maxTextScalarCount))
+
+        for scalar in raw.unicodeScalars {
+            let v = scalar.value
+            // Reject C0/C1 control characters and DEL
+            if v < 0x20 || v == 0x7F || (v >= 0x80 && v <= 0x9F) || scalar.properties.generalCategory == .control {
+                continue
+            }
+            // Reject Unicode Bidi override/isolate controls (Trojan Source / visual spoofing)
+            if (v >= 0x202A && v <= 0x202E)
+                || (v >= 0x2066 && v <= 0x2069)
+                || v == 0x200E || v == 0x200F || v == 0x061C
+            {
+                continue
+            }
+            // Reject Unicode line/paragraph separators to keep single-line preview == export
+            if v == 0x2028 || v == 0x2029 {
+                continue
+            }
+
+            keptScalars.append(scalar)
+            if keptScalars.count >= maxTextScalarCount {
+                break
+            }
+        }
+
+        let cleaned = String(keptScalars).trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.count <= maxTextLength {
+            return cleaned
+        }
+        return String(cleaned.prefix(maxTextLength))
+    }
 
     /// Helper computing a normalized non-negative `CGRect` from two arbitrary corner points.
     public static func normalizedRect(from p1: CGPoint, to p2: CGPoint) -> CGRect {
@@ -263,12 +315,15 @@ public struct CapturePreferences: Equatable, Sendable {
     public var compressionQuality: Double
     public var blurStyle: BlurStyle
     public var showCursorInCapture: Bool
+    /// Last directory explicitly selected by the user for saving (used by `⌘S` and Quick Save `⇧⌘S`).
+    public var lastSaveDirectoryPath: String?
 
     public init(
         defaultFormat: ExportFormat = .png,
         compressionQuality: Double = 0.9,
-        blurStyle: BlurStyle = .pixelate,
-        showCursorInCapture: Bool = false
+        blurStyle: BlurStyle = .solid,
+        showCursorInCapture: Bool = false,
+        lastSaveDirectoryPath: String? = nil
     ) {
         self.defaultFormat = defaultFormat
         self.compressionQuality = compressionQuality.isFinite
@@ -276,6 +331,7 @@ public struct CapturePreferences: Equatable, Sendable {
             : 0.9
         self.blurStyle = blurStyle
         self.showCursorInCapture = showCursorInCapture
+        self.lastSaveDirectoryPath = lastSaveDirectoryPath
     }
 
     private enum Keys {
@@ -283,6 +339,7 @@ public struct CapturePreferences: Equatable, Sendable {
         static let compressionQuality = "Snipr.compressionQuality"
         static let blurStyle = "Snipr.blurStyle"
         static let showCursor = "Snipr.showCursorInCapture"
+        static let lastSaveDirectoryPath = "Snipr.lastSaveDirectoryPath"
     }
 
     public static func load(from defaults: UserDefaults = .standard) -> CapturePreferences {
@@ -292,14 +349,16 @@ public struct CapturePreferences: Equatable, Sendable {
             ? defaults.double(forKey: Keys.compressionQuality)
             : 0.9
         let blur = defaults.string(forKey: Keys.blurStyle)
-            .flatMap(BlurStyle.init(rawValue:)) ?? .pixelate
+            .flatMap(BlurStyle.init(rawValue:)) ?? .solid
         let showCursor = defaults.bool(forKey: Keys.showCursor)
+        let lastDir = defaults.string(forKey: Keys.lastSaveDirectoryPath)
 
         return CapturePreferences(
             defaultFormat: format,
             compressionQuality: quality,
             blurStyle: blur,
-            showCursorInCapture: showCursor
+            showCursorInCapture: showCursor,
+            lastSaveDirectoryPath: lastDir
         )
     }
 
@@ -308,5 +367,10 @@ public struct CapturePreferences: Equatable, Sendable {
         defaults.set(compressionQuality, forKey: Keys.compressionQuality)
         defaults.set(blurStyle.rawValue, forKey: Keys.blurStyle)
         defaults.set(showCursorInCapture, forKey: Keys.showCursor)
+        if let lastSaveDirectoryPath, !lastSaveDirectoryPath.isEmpty {
+            defaults.set(lastSaveDirectoryPath, forKey: Keys.lastSaveDirectoryPath)
+        } else {
+            defaults.removeObject(forKey: Keys.lastSaveDirectoryPath)
+        }
     }
 }
