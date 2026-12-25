@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build, Test & Bundle (macOS 15)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Show Swift toolchain
+        run: |
+          sw_vers
+          swift --version
+
+      - name: Run Swift Testing suite
+        run: swift test --disable-xctest --enable-swift-testing
+
+      - name: Build and package Snipr.app (Release)
+        run: |
+          chmod +x scripts/bundle.sh
+          ./scripts/bundle.sh
+
+      - name: Verify bundle & generate SHA-256 checksum
+        run: |
+          cd dist
+          ditto -c -k --sequesterRsrc --keepParent Snipr.app Snipr-macOS.zip
+          shasum -a 256 Snipr-macOS.zip > Snipr-macOS.zip.sha256
+          cat Snipr-macOS.zip.sha256
+
+      - name: Upload Snipr.app artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Snipr-macOS
+          path: |
+            dist/Snipr-macOS.zip
+            dist/Snipr-macOS.zip.sha256
+          retention-days: 14
