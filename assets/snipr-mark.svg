@@ -1,0 +1,27 @@
+<svg width="256" height="256" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Snipr logo">
+  <defs>
+    <linearGradient id="obsidian" x1="128" y1="16" x2="128" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1C1C1F"/>
+      <stop offset="100%" stop-color="#101012"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Matte obsidian architectural squircle -->
+  <rect x="16" y="16" width="224" height="224" rx="52" fill="url(#obsidian)"/>
+  <rect x="17" y="17" width="222" height="222" rx="51" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="2"/>
+
+  <!-- Subtle inner crop frame guide -->
+  <rect x="68" y="68" width="120" height="120" rx="8" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="3"/>
+
+  <!-- Precision center reticle -->
+  <path d="M128 117V139M117 128H139" stroke="#FFFFFF" stroke-opacity="0.34" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- Bold top-left crop bracket -->
+  <path d="M68 124V76C68 71.5817 71.5817 68 76 68H124" stroke="#F5F5F7" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Bold bottom-right crop bracket -->
+  <path d="M188 132V180C188 184.418 184.418 188 180 188H132" stroke="#F5F5F7" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Single matte Swiss vermilion shutter dot (top-right focal point) -->
+  <circle cx="184" cy="72" r="14" fill="#FF3B30"/>
+</svg>
