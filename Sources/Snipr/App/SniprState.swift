@@ -18,6 +18,7 @@ final class SniprState {
     }
 
     var hasScreenPermission: Bool = false
+    var launchAtLoginStatus: LaunchAtLoginStatus = .notRegistered
     var isCapturing: Bool = false
     var lastStatusMessage: String?
 

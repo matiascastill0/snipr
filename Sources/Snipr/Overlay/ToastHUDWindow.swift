@@ -9,17 +9,20 @@ import SwiftUI
 final class ToastHUDWindow {
     private var panel: NSPanel?
     private var dismissTask: Task<Void, Never>?
+    private var onFinished: (() -> Void)?
 
     func show(
         message: String,
         symbol: String = "checkmark.circle.fill",
-        onScreenFrame screenFrame: CGRect? = nil
+        onScreenFrame screenFrame: CGRect? = nil,
+        onFinished: (() -> Void)? = nil
     ) {
         dismissTask?.cancel()
         dismissTask = nil
 
         // Tear down any currently visible toast cleanly before showing the new one.
         teardownPanel()
+        self.onFinished = onFinished
 
         let pillView = ToastPillView(message: message, symbol: symbol)
         let hostingView = NSHostingView(rootView: pillView)
@@ -106,6 +109,9 @@ final class ToastHUDWindow {
         panel?.contentView = nil
         panel?.close()
         panel = nil
+        let callback = onFinished
+        onFinished = nil
+        callback?()
     }
 }
 

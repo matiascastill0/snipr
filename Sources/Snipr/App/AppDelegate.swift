@@ -2,40 +2,87 @@ import AppKit
 import SniprCore
 import SwiftUI
 
-/// Central macOS application delegate coordinating the menu bar popover,
-/// global hotkey, ScreenCaptureKit snapshot, overlay editor, and export pipeline.
+/// Central macOS application delegate engineered for zero-resource idle operation:
+///
+/// - When idle, Snipr keeps ONLY a lightweight `NSStatusItem` and one Carbon `EventHotKeyRef`
+///   waiting passively on the kernel run loop (0% CPU, zero SwiftUI views, zero GPU `CIContext`,
+///   and zero retained `CGImage` buffers).
+/// - `NSPopover`, `CaptureOverlayController`, and `ToastHUDWindow` are created lazily on demand
+///   and torn down immediately once closed.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+    private static let initialAutoLaunchFlagKey = "Snipr.didConfigureInitialLaunchAtLogin"
+
     let state = SniprState()
 
     private let captureService = ScreenCaptureKitService()
     private let renderer = AnnotationRenderer()
     private let exporter = ImageExporter()
     private let hotkeyManager = GlobalHotkeyManager()
-    private let overlayController = CaptureOverlayController()
-    private let toastHUD = ToastHUDWindow()
+    private let launchAtLoginManager = LaunchAtLoginManager()
 
+    // Allocated strictly on demand and torn down immediately when idle.
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
+    private var overlayController: CaptureOverlayController?
+    private var toastHUD: ToastHUDWindow?
     private var isPresentingSavePanel = false
 
     // MARK: - NSApplicationDelegate
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         state.hasScreenPermission = captureService.hasScreenRecordingPermission()
-        setupStatusItemAndPopover()
+        configureInitialLaunchAtLoginIfNeeded()
+        setupStatusItem()
         registerGlobalHotkey()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        overlayController.dismiss()
-        toastHUD.hideImmediately()
+        teardownOverlay()
+        teardownPopover()
+        toastHUD?.hideImmediately()
+        toastHUD = nil
+        renderer.releaseCachedResources()
         hotkeyManager.unregister()
     }
 
-    // MARK: - Menu Bar Setup
+    // MARK: - Always-On Launch at Login
 
-    private func setupStatusItemAndPopover() {
+    /// On first launch from `/Applications`, registers Snipr with `SMAppService.mainApp`
+    /// once so the user never has to manually reopen it after rebooting. Respects any
+    /// subsequent manual toggle by the user via `UserDefaults`.
+    private func configureInitialLaunchAtLoginIfNeeded() {
+        let defaults = UserDefaults.standard
+        if !defaults.bool(forKey: Self.initialAutoLaunchFlagKey),
+           launchAtLoginManager.isInstalledInApplicationsFolder() {
+            defaults.set(true, forKey: Self.initialAutoLaunchFlagKey)
+            if let updated = try? launchAtLoginManager.setEnabled(true) {
+                state.launchAtLoginStatus = updated
+                return
+            }
+        }
+        state.launchAtLoginStatus = launchAtLoginManager.currentStatus()
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        UserDefaults.standard.set(true, forKey: Self.initialAutoLaunchFlagKey)
+        do {
+            state.launchAtLoginStatus = try launchAtLoginManager.setEnabled(enabled)
+            state.lastStatusMessage = enabled ? "Inicio automático activado" : "Inicio automático desactivado"
+        } catch {
+            state.launchAtLoginStatus = launchAtLoginManager.currentStatus()
+            state.lastStatusMessage = "No se pudo actualizar inicio automático"
+        }
+    }
+
+    func openLoginItemsSettings() {
+        closePopover()
+        launchAtLoginManager.openLoginItemsSettings()
+    }
+
+    // MARK: - Lazy Menu Bar Setup (Zero Idle SwiftUI Views)
+
+    private func setupStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
             let symbolConfig = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
@@ -51,26 +98,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.action = #selector(togglePopover(_:))
         }
         statusItem = item
-
-        let menuBarView = MenuBarView(
-            state: state,
-            onStartCapture: { [weak self] in
-                self?.startCapture()
-            },
-            onOpenPermissions: { [weak self] in
-                self?.openScreenRecordingSettings()
-            },
-            onQuit: {
-                NSApplication.shared.terminate(nil)
-            }
-        )
-
-        let hostingController = NSHostingController(rootView: menuBarView)
-        let pop = NSPopover()
-        pop.behavior = .transient
-        pop.animates = true
-        pop.contentViewController = hostingController
-        popover = pop
     }
 
     private func registerGlobalHotkey() {
@@ -84,14 +111,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc
     private func togglePopover(_ sender: AnyObject?) {
-        guard let pop = popover, let button = statusItem?.button else { return }
+        guard let button = statusItem?.button else { return }
 
-        if pop.isShown {
-            pop.performClose(sender)
-        } else {
-            state.hasScreenPermission = captureService.hasScreenRecordingPermission()
-            pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            pop.contentViewController?.view.window?.makeKey()
+        if let existing = popover, existing.isShown {
+            existing.performClose(sender)
+            return
+        }
+
+        state.hasScreenPermission = captureService.hasScreenRecordingPermission()
+        state.launchAtLoginStatus = launchAtLoginManager.currentStatus()
+
+        let menuBarView = MenuBarView(
+            state: state,
+            onStartCapture: { [weak self] in
+                self?.startCapture()
+            },
+            onOpenPermissions: { [weak self] in
+                self?.openScreenRecordingSettings()
+            },
+            onToggleLaunchAtLogin: { [weak self] enabled in
+                self?.setLaunchAtLogin(enabled)
+            },
+            onOpenLoginItems: { [weak self] in
+                self?.openLoginItemsSettings()
+            },
+            onQuit: {
+                NSApplication.shared.terminate(nil)
+            }
+        )
+
+        let hostingController = NSHostingController(rootView: menuBarView)
+        let pop = NSPopover()
+        pop.behavior = .transient
+        pop.animates = true
+        pop.delegate = self
+        pop.contentViewController = hostingController
+        popover = pop
+
+        pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        pop.contentViewController?.view.window?.makeKey()
+    }
+
+    nonisolated func popoverDidClose(_ notification: Notification) {
+        Task { @MainActor [weak self] in
+            self?.teardownPopover()
+        }
+    }
+
+    private func closePopover() {
+        popover?.performClose(nil)
+        teardownPopover()
+    }
+
+    private func teardownPopover() {
+        popover?.contentViewController = nil
+        popover = nil
+    }
+
+    private func teardownOverlay() {
+        overlayController?.dismiss()
+        overlayController = nil
+    }
+
+    private func showToast(message: String, symbol: String, onScreenFrame: CGRect) {
+        let hud = toastHUD ?? ToastHUDWindow()
+        toastHUD = hud
+        hud.show(message: message, symbol: symbol, onScreenFrame: onScreenFrame) { [weak self] in
+            self?.toastHUD = nil
         }
     }
 
@@ -100,12 +186,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func startCapture() {
         guard !state.isCapturing, !isPresentingSavePanel else { return }
 
-        if overlayController.isPresented {
-            overlayController.dismiss()
+        if overlayController?.isPresented == true {
+            teardownOverlay()
         }
 
         let popoverWasOpen = popover?.isShown ?? false
-        popover?.performClose(nil)
+        closePopover()
 
         let permitted = captureService.hasScreenRecordingPermission()
         state.hasScreenPermission = permitted
@@ -130,7 +216,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
             do {
                 let captured = try await self.captureService.captureActiveDisplay(showsCursor: showsCursor)
-                self.overlayController.present(
+                let controller = CaptureOverlayController()
+                self.overlayController = controller
+                controller.present(
                     display: captured,
                     preferences: self.state.preferences,
                     onCopy: { [weak self] display, cropRect, annotations in
@@ -143,6 +231,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             annotations: annotations,
                             format: format
                         )
+                    },
+                    onDismiss: { [weak self] in
+                        self?.overlayController = nil
                     }
                 )
             } catch ScreenCaptureError.permissionDenied {
@@ -173,13 +264,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Dismiss immediately so the overlay disappears with zero lag and drops
         // its references to the full-screen display before encoding runs off-main.
-        overlayController.dismiss()
+        teardownOverlay()
 
         Task { @MainActor [weak self] in
             guard let self else { return }
 
             do {
                 let payloads = try await Task.detached(priority: .userInitiated) {
+                    defer { renderer.releaseCachedResources() }
                     let flattened = try renderer.render(
                         baseImage: captured.image,
                         displaySize: captured.logicalSize,
@@ -193,7 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
                 if copied {
                     self.state.lastStatusMessage = "Copiado al portapapeles"
-                    self.toastHUD.show(
+                    self.showToast(
                         message: "Copiado al portapapeles",
                         symbol: "checkmark.circle.fill",
                         onScreenFrame: screenFrame
@@ -230,7 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let exporter = self.exporter
 
         // Dismiss immediately so the overlay never sits behind NSSavePanel.
-        overlayController.dismiss()
+        teardownOverlay()
 
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -239,7 +331,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let flattened: CGImage
             do {
                 flattened = try await Task.detached(priority: .userInitiated) {
-                    try renderer.render(
+                    defer { renderer.releaseCachedResources() }
+                    return try renderer.render(
                         baseImage: captured.image,
                         displaySize: captured.logicalSize,
                         cropRect: cropRect,
@@ -282,7 +375,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
                 let message = "Guardado · \(format.displayName)"
                 self.state.lastStatusMessage = message
-                self.toastHUD.show(
+                self.showToast(
                     message: message,
                     symbol: "arrow.down.circle.fill",
                     onScreenFrame: screenFrame
@@ -299,7 +392,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Permissions & Alerts
 
     func openScreenRecordingSettings() {
-        popover?.performClose(nil)
+        closePopover()
         guard let url = URL(
             string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
         ) else { return }

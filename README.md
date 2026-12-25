@@ -35,7 +35,8 @@ El flujo nativo de capturas en macOS (`⌘⇧4`) tiene dos fricciones diarias: e
 
 ## Características clave
 
-- **Ultraligero y 100% nativo:** binario de **~1.1 MB** (`.app` completo de **~2.1 MB**), **0 dependencias externas** y **~0% CPU en reposo** (vive solo en la barra de menú con `LSUIElement = true`).
+- **Ultraligero y modo reposo cero-recursos:** binario de **~1.1 MB** (`.app` completo de **~1.5 MB**), **0 dependencias externas**, **0.0% CPU en reposo**, `NSPopover` y overlay destruidos al cerrarse (0 vistas SwiftUI en RAM) y liberación inmediata del `CIContext` de Metal tras exportar.
+- **Siempre listo (`SMAppService`):** se instala en `/Applications/Snipr.app`, se registra en *Ítems de inicio* nativos de macOS (sin LaunchAgents ocultos) y cuenta con guardia de instancia única para que nunca tengas que volver a abrirlo manualmente.
 - **Privacidad verificable (Zero-Network):** sin telemetría, sin conexión a internet y sin permiso de *Accesibilidad* (atajos globales vía `Carbon.HIToolbox`).
 - **Anotación in-place estilo Apple:** barra flotante traslúcida (`.ultraThinMaterial`) con posicionamiento inteligente, 8 handles de redimensionado y píldora de dimensiones en vivo.
 - **Censura segura y fail-closed (`B`):** elige entre **Sólido** (bloqueo opaco irreversible recomendado para contraseñas y API keys), **Pixelado** o **Desenfoque**, todos aplanados al píxel y con fallo seguro si no se pueden aplicar.
@@ -111,11 +112,13 @@ Solo necesitas **macOS 15.0+** y **Command Line Tools** (`xcode-select --install
 git clone https://github.com/matiascastill0/snipr.git
 cd snipr
 
-# Compilar en release y generar dist/Snipr.app firmado localmente
-./scripts/bundle.sh
+# Compilar, instalar en /Applications/Snipr.app y activar inicio automático
+./scripts/install.sh
+```
 
-# Abrir Snipr (o arrastra dist/Snipr.app a /Applications)
-open dist/Snipr.app
+Si prefieres solo empaquetarlo localmente sin instalarlo en `/Applications`:
+```bash
+./scripts/bundle.sh && open dist/Snipr.app
 ```
 
 La primera vez que presiones `⌘⇧2`, macOS pedirá activar **Snipr** en *Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema*.

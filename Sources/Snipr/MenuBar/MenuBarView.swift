@@ -6,6 +6,8 @@ struct MenuBarView: View {
     @Bindable var state: SniprState
     let onStartCapture: () -> Void
     let onOpenPermissions: () -> Void
+    let onToggleLaunchAtLogin: (Bool) -> Void
+    let onOpenLoginItems: () -> Void
     let onQuit: () -> Void
 
     private static let shortcuts: [(keys: String, label: String)] = [
@@ -207,6 +209,33 @@ struct MenuBarView: View {
             }
             .toggleStyle(.switch)
             .controlSize(.small)
+
+            if state.launchAtLoginStatus != .unavailable {
+                Toggle(
+                    isOn: Binding(
+                        get: { state.launchAtLoginStatus.isEnabled },
+                        set: { onToggleLaunchAtLogin($0) }
+                    )
+                ) {
+                    Text("Abrir al iniciar sesión")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+
+                if state.launchAtLoginStatus == .requiresApproval {
+                    Button(action: onOpenLoginItems) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "gearshape")
+                                .font(.system(size: 10.5))
+                            Text("Aprobar en Ítems de inicio")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundStyle(.orange)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
         .padding(10)
         .background {

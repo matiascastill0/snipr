@@ -4,6 +4,17 @@ All notable changes to **Snipr** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Native macOS Launch at Login via `ServiceManagement.SMAppService.mainApp` (`LaunchAtLoginManager`) with automatic first-run registration when installed in `/Applications` and an explicit toggle in the Menu Bar popover.
+- Single-instance launch guard in `SniprMain` to prevent duplicate menu bar processes.
+- One-command local installer (`scripts/install.sh`) that builds, installs to `/Applications/Snipr.app`, and launches Snipr.
+
+### Changed
+- **Zero-Resource Idle Mode:** `NSPopover`, `CaptureOverlayController`, and `ToastHUDWindow` are now instantiated strictly on demand and torn down immediately on close (zero SwiftUI views in memory at idle).
+- `AnnotationRenderer.releaseCachedResources()` releases the Metal `CIContext` right after copy/save finishes, returning GPU memory to macOS between captures.
+
 ## [1.0.0] - 2026-12-25
 
 ### Added

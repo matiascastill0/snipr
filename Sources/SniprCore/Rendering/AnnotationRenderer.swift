@@ -29,6 +29,14 @@ public final class AnnotationRenderer: AnnotationRendering, @unchecked Sendable 
 
     public init() {}
 
+    /// Releases the cached GPU `CIContext` when Snipr returns to idle so Metal shaders
+    /// and intermediate buffers (~10–15 MB) are immediately returned to macOS.
+    public func releaseCachedResources() {
+        ciContextLock.withLock { cached in
+            cached = nil
+        }
+    }
+
     private func sharedCIContext() -> CIContext {
         let wrapped: SendableCIContext = ciContextLock.withLock { cached in
             if let cached { return cached }

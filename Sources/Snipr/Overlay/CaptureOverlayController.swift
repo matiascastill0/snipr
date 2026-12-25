@@ -29,6 +29,7 @@ final class CaptureOverlayController {
 
     private var onCopy: ((CapturedDisplay, CGRect, [AnnotationItem]) -> Void)?
     private var onSave: ((CapturedDisplay, CGRect, [AnnotationItem], ExportFormat) -> Void)?
+    private var onDismiss: (() -> Void)?
 
     var isPresented: Bool {
         panel != nil
@@ -38,7 +39,8 @@ final class CaptureOverlayController {
         display: CapturedDisplay,
         preferences: CapturePreferences,
         onCopy: @escaping (CapturedDisplay, CGRect, [AnnotationItem]) -> Void,
-        onSave: @escaping (CapturedDisplay, CGRect, [AnnotationItem], ExportFormat) -> Void
+        onSave: @escaping (CapturedDisplay, CGRect, [AnnotationItem], ExportFormat) -> Void,
+        onDismiss: (() -> Void)? = nil
     ) {
         dismiss()
 
@@ -47,6 +49,7 @@ final class CaptureOverlayController {
         self.session = session
         self.onCopy = onCopy
         self.onSave = onSave
+        self.onDismiss = onDismiss
 
         let overlayPanel = OverlayPanel(
             contentRect: display.screenFrame,
@@ -110,10 +113,13 @@ final class CaptureOverlayController {
             panel = nil
         }
 
+        let dismissCallback = onDismiss
         currentDisplay = nil
         session = nil
         onCopy = nil
         onSave = nil
+        onDismiss = nil
+        dismissCallback?()
     }
 
     // MARK: - Actions

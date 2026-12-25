@@ -456,4 +456,31 @@ struct AnnotationRendererTests {
             )
         }
     }
+
+    @Test("Releasing cached Metal CIContext allows clean subsequent blur renders")
+    func releaseCachedResourcesReinitializesCleanly() throws {
+        let base = try makeRetinaTestImage()
+        let blurItem = AnnotationItem(
+            kind: .blur(origin: CGPoint(x: 20, y: 20), end: CGPoint(x: 70, y: 70), style: .pixelate)
+        )
+
+        let first = try renderer.render(
+            baseImage: base,
+            displaySize: displaySize,
+            cropRect: CGRect(origin: .zero, size: displaySize),
+            annotations: [blurItem]
+        )
+        renderer.releaseCachedResources()
+
+        let second = try renderer.render(
+            baseImage: base,
+            displaySize: displaySize,
+            cropRect: CGRect(origin: .zero, size: displaySize),
+            annotations: [blurItem]
+        )
+
+        #expect(first.width == second.width)
+        #expect(first.height == second.height)
+        #expect(try pixel(in: first, x: 80, y: 80) == pixel(in: second, x: 80, y: 80))
+    }
 }
