@@ -85,6 +85,10 @@ final class CaptureOverlayController {
         )
 
         let hosting = NSHostingView(rootView: AnyView(rootView))
+        // Prevent macOS notch/menu-bar safe areas or SwiftUI ideal-size updates
+        // from shifting or resizing the 1:1 frozen full-display overlay.
+        hosting.safeAreaRegions = []
+        hosting.sizingOptions = []
         hosting.frame = NSRect(origin: .zero, size: display.screenFrame.size)
         overlayPanel.contentView = hosting
         overlayPanel.setFrame(display.screenFrame, display: true)

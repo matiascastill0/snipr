@@ -76,6 +76,7 @@ struct SelectionAndCanvasView: View {
 
             // 7. Frosted-glass floating toolbar (shown once selection is complete)
             if session.phase == .editing, let rect = session.selectionRect {
+                let center = toolbarCenter(for: rect)
                 FloatingToolbarView(
                     session: session,
                     onCopy: onCopy,
@@ -91,12 +92,16 @@ struct SelectionAndCanvasView: View {
                         toolbarSize = newSize
                     }
                 }
-                .position(toolbarCenter(for: rect))
+                .offset(
+                    x: round(center.x - toolbarSize.width / 2),
+                    y: round(center.y - toolbarSize.height / 2)
+                )
                 .allowsHitTesting(!session.isInteracting)
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
         }
         .frame(width: display.logicalSize.width, height: display.logicalSize.height)
+        .ignoresSafeArea()
         .coordinateSpace(.named(Self.overlayCoordinateSpace))
         .animation(.spring(response: 0.25, dampingFraction: 0.85), value: session.phase)
     }
@@ -507,6 +512,7 @@ struct SelectionAndCanvasView: View {
 
     private var canvasGestureSurface: some View {
         Color.clear
+            .frame(width: display.logicalSize.width, height: display.logicalSize.height)
             .contentShape(Rectangle())
             .onContinuousHover { phase in
                 switch phase {
@@ -646,11 +652,14 @@ struct SelectionAndCanvasView: View {
             get: { session.activeTextEdit?.text ?? "" },
             set: { newValue in
                 guard session.activeTextEdit != nil else { return }
-                if newValue.count > AnnotationKind.maxTextLength {
-                    session.activeTextEdit?.text = String(newValue.prefix(AnnotationKind.maxTextLength))
-                } else {
-                    session.activeTextEdit?.text = newValue
+                var bounded = newValue
+                if bounded.unicodeScalars.count > AnnotationKind.maxTextScalarCount {
+                    bounded = String(bounded.unicodeScalars.prefix(AnnotationKind.maxTextScalarCount))
                 }
+                if bounded.count > AnnotationKind.maxTextLength {
+                    bounded = String(bounded.prefix(AnnotationKind.maxTextLength))
+                }
+                session.activeTextEdit?.text = bounded
             }
         )
 
@@ -793,6 +802,8 @@ struct SelectionAndCanvasView: View {
     private func resizeHandleView(handle: OverlaySession.ResizeHandle, in rect: CGRect) -> some View {
         let position = session.handlePosition(for: handle, in: rect)
 
+        // IMPORTANT: Attach `.onHover` and `.gesture` strictly to the 22x22 handle hitbox
+        // BEFORE positioning via `.offset`, so handles never steal drags from the canvas.
         return ZStack {
             Color.clear
                 .frame(width: 22, height: 22)
@@ -807,7 +818,8 @@ struct SelectionAndCanvasView: View {
                 .shadow(color: .black.opacity(0.28), radius: 2.5, x: 0, y: 1)
                 .frame(width: 9, height: 9)
         }
-        .position(position)
+        .frame(width: 22, height: 22)
+        .contentShape(Circle())
         .onHover { hovering in
             if hovering {
                 cursor(for: handle).set()
@@ -833,6 +845,7 @@ struct SelectionAndCanvasView: View {
                     session.finishResize()
                 }
         )
+        .offset(x: position.x - 11, y: position.y - 11)
     }
 
     private func cursor(for handle: OverlaySession.ResizeHandle) -> NSCursor {
