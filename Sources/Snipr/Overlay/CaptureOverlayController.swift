@@ -24,6 +24,7 @@ final class CaptureOverlayController {
     private var hostingView: NSHostingView<AnyView>?
     private var keyMonitor: Any?
     private var resignActiveObserver: NSObjectProtocol?
+    private var armResignObserverTask: Task<Void, Never>?
 
     private var currentDisplay: CapturedDisplay?
     private var session: OverlaySession?
@@ -97,17 +98,25 @@ final class CaptureOverlayController {
         self.hostingView = hosting
 
         installKeyMonitor()
-        installResignActiveObserver()
 
-        // Activate so keyboard shortcuts work immediately without clicking inside the overlay.
-        NSApplication.shared.activate()
+        // Force-activate this `.accessory` app above foreground apps so keyboard shortcuts
+        // work immediately, then arm the resign-active dismissal observer after activation settles.
+        NSApp.activate(ignoringOtherApps: true)
         overlayPanel.makeKeyAndOrderFront(nil)
         overlayPanel.orderFrontRegardless()
         NSCursor.crosshair.set()
+
+        armResignObserverTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard let self, self.panel === overlayPanel else { return }
+            self.installResignActiveObserver()
+        }
     }
 
     /// Closes the overlay and explicitly releases every reference to the frozen `CGImage`.
     func dismiss() {
+        armResignObserverTask?.cancel()
+        armResignObserverTask = nil
         if let observer = resignActiveObserver {
             NotificationCenter.default.removeObserver(observer)
             resignActiveObserver = nil

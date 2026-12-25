@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var popover: NSPopover?
     private var overlayController: CaptureOverlayController?
     private var toastHUD: ToastHUDWindow?
+    private var reopenObserver: NSObjectProtocol?
     private var isPresentingSavePanel = false
 
     // MARK: - NSApplicationDelegate
@@ -36,15 +37,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         configureInitialLaunchAtLoginIfNeeded()
         setupStatusItem()
         registerGlobalHotkey()
+        installReopenObserver()
+
+        // Brief tactile confirmation on launch so users know Snipr is live in the Menu Bar.
+        showToast(
+            message: "Snipr listo · ⌘⇧2",
+            symbol: "camera.viewfinder",
+            onScreenFrame: NSScreen.main?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        )
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showPopover()
+        return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let observer = reopenObserver {
+            DistributedNotificationCenter.default().removeObserver(observer)
+            reopenObserver = nil
+        }
         teardownOverlay()
         teardownPopover()
         toastHUD?.hideImmediately()
         toastHUD = nil
         renderer.releaseCachedResources()
         hotkeyManager.unregister()
+    }
+
+    private func installReopenObserver() {
+        reopenObserver = DistributedNotificationCenter.default().addObserver(
+            forName: SniprMain.reopenNotificationName,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.showPopover()
+            }
+        }
     }
 
     // MARK: - Always-On Launch at Login
@@ -112,10 +142,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @objc
     private func togglePopover(_ sender: AnyObject?) {
+        if let existing = popover, existing.isShown {
+            existing.performClose(sender)
+            return
+        }
+        showPopover()
+    }
+
+    private func showPopover() {
         guard let button = statusItem?.button else { return }
 
         if let existing = popover, existing.isShown {
-            existing.performClose(sender)
+            NSApp.activate(ignoringOtherApps: true)
+            existing.contentViewController?.view.window?.makeKey()
             return
         }
 
@@ -149,6 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         pop.contentViewController = hostingController
         popover = pop
 
+        NSApp.activate(ignoringOtherApps: true)
         pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         pop.contentViewController?.view.window?.makeKey()
     }
@@ -194,14 +234,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let popoverWasOpen = popover?.isShown ?? false
         closePopover()
 
-        let permitted = captureService.hasScreenRecordingPermission()
-        state.hasScreenPermission = permitted
-        guard permitted else {
-            captureService.requestScreenRecordingPermission()
-            presentPermissionAlert()
-            return
-        }
-
         state.isCapturing = true
         let showsCursor = state.preferences.showCursorInCapture
 
@@ -216,7 +248,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
 
             do {
+                // Let ScreenCaptureKit validate live permission directly rather than relying
+                // on `CGPreflightScreenCaptureAccess()`, which macOS caches stale per-process.
                 let captured = try await self.captureService.captureActiveDisplay(showsCursor: showsCursor)
+                self.state.hasScreenPermission = true
                 let controller = CaptureOverlayController()
                 self.overlayController = controller
                 controller.present(
@@ -359,7 +394,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 return
             }
 
-            NSApplication.shared.activate()
+            NSApp.activate(ignoringOtherApps: true)
 
             let savePanel = NSSavePanel()
             savePanel.title = "Guardar captura"
@@ -558,7 +593,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func presentPermissionAlert() {
-        NSApplication.shared.activate()
+        NSApp.activate(ignoringOtherApps: true)
 
         let alert = NSAlert()
         alert.alertStyle = .informational
@@ -566,18 +601,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         alert.informativeText = """
         Snipr necesita permiso de Grabación de Pantalla para congelar tu escritorio con ScreenCaptureKit.
 
-        Activa Snipr en Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema.
+        Activa Snipr en Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema. Si ya aparece activado tras actualizar, desactívalo y vuélvelo a activar, y luego haz clic en «Reiniciar Snipr».
         """
         alert.addButton(withTitle: "Abrir Ajustes del Sistema")
+        alert.addButton(withTitle: "Reiniciar Snipr")
         alert.addButton(withTitle: "Cancelar")
 
-        if alert.runModal() == .alertFirstButtonReturn {
+        let response = alert.runModal()
+        if response == .alertFirstButtonReturn {
             openScreenRecordingSettings()
+        } else if response == .alertSecondButtonReturn {
+            relaunchSelf()
+        }
+    }
+
+    private func relaunchSelf() {
+        let bundleURL = Bundle.main.bundleURL
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        config.arguments = ["--relaunch"]
+        NSWorkspace.shared.openApplication(at: bundleURL, configuration: config) { _, _ in
+            Task { @MainActor in
+                NSApplication.shared.terminate(nil)
+            }
         }
     }
 
     private func presentErrorAlert(title: String, message: String) {
-        NSApplication.shared.activate()
+        NSApp.activate(ignoringOtherApps: true)
 
         let alert = NSAlert()
         alert.alertStyle = .warning
