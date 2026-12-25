@@ -40,6 +40,9 @@ El flujo nativo de capturas en macOS (`⌘⇧4`) tiene dos fricciones diarias: e
 - **Privacidad verificable (Zero-Network):** sin telemetría, sin conexión a internet y sin permiso de *Accesibilidad* (atajos globales vía `Carbon.HIToolbox`).
 - **Anotación in-place estilo Apple:** barra flotante traslúcida (`.ultraThinMaterial`) con posicionamiento inteligente, 8 handles de redimensionado y píldora de dimensiones en vivo.
 - **Censura segura y fail-closed (`B`):** elige entre **Sólido** (bloqueo opaco irreversible recomendado para contraseñas y API keys), **Pixelado** o **Desenfoque**, todos aplanados al píxel y con fallo seguro si no se pueden aplicar.
+- **OCR 100% offline (`O`):** extrae texto de cualquier captura con `Vision.framework` en memoria (sin archivos temporales ni red) respetando siempre tus zonas censuradas.
+- **Pasos numerados (`N`) y Texto flotante (`T`):** ideales para tutoriales y documentación, aplanados con `CoreText` y protegidos contra caracteres Bidi/Zalgo.
+- **Guardado rápido seguro (`⇧⌘S`):** recuerda tu última carpeta y escribe de forma exclusiva (`O_CREAT | O_EXCL | O_NOFOLLOW`, permisos `0600`) inmune a sobrescrituras y ataques de symlinks.
 - **Exportación multi-formato (`⌘S`):** **PNG**, **JPEG**, **HEIC** y **TIFF** nativos vía `ImageIO` con metadatos Retina DPI (pega a tamaño físico 1:1 en Notas, Mail, Slack, Teams y Notion).
 - **Compila sin Xcode completo:** proyecto limpio de **Swift Package Manager** (`swift build` / `swift test` + `scripts/bundle.sh`).
 
@@ -54,11 +57,15 @@ El flujo nativo de capturas en macOS (`⌘⇧4`) tiene dos fricciones diarias: e
 | **`A`** | Flecha geométrica |
 | **`P`** | Lápiz / trazo libre suavizado |
 | **`H`** | Resaltador semitransparente |
-| **`B`** | Blur / Pixelado (ocultar datos sensibles) |
+| **`N`** | Pasos numerados automáticos (`① ② ③`) |
+| **`T`** | Texto flotante inline (`↵` confirmar · `Esc` cancelar) |
+| **`B`** | Censura: **Sólido** (irreversible), Pixelado o Desenfoque |
 | **`V`** | Mover / ajustar el área seleccionada |
+| **`O`** | Extraer texto con OCR offline (`Vision`) al portapapeles |
 | **`⌘ Z` / `⇧ ⌘ Z`** | Deshacer / Rehacer anotación |
 | **`⌘ C` o `Enter`** | Aplanar captura + anotaciones, copiar al portapapeles y cerrar |
-| **`⌘ S`** | Guardar archivo (PNG, JPEG, HEIC o TIFF) |
+| **`⌘ S`** | Guardar archivo eligiendo carpeta y formato (PNG, JPEG, HEIC o TIFF) |
+| **`⇧ ⌘ S`** | Guardado rápido exclusivo (`0600`) en la última carpeta usada |
 | **`Esc`** | Cancelar y liberar memoria inmediatamente |
 
 ---
@@ -139,9 +146,9 @@ Consulta [SECURITY.md](SECURITY.md) para ver el detalle completo de la arquitect
 
 ## Roadmap
 
-- **v1.0 (Actual):** Captura instantánea Retina, anotaciones (`R/A/P/H/B/V`), Undo/Redo, copia 144 DPI y exportación PNG/JPEG/HEIC/TIFF.
-- **v1.1:** Abrir al iniciar sesión (`SMAppService`), atajo personalizable, herramienta de Texto (`T`), pasos numerados (`1, 2, 3`) y OCR offline con `Vision`.
-- **v1.2:** Grabación de video/GIF ligera de región usando `ScreenCaptureKit` + `AVAssetWriter`.
+- **v1.0:** Captura instantánea Retina, anotaciones (`R/A/P/H/B/V`), Undo/Redo, copia 144 DPI y exportación PNG/JPEG/HEIC/TIFF.
+- **v1.1 (Actual):** Modo reposo cero-recursos + `SMAppService` Launch at Login, Pasos numerados (`N`), Texto flotante (`T`), OCR offline (`O`) respetando redacciones, y Guardado rápido seguro (`⇧⌘S`).
+- **v1.2:** Captura de ventana con `Espacio`, pin flotante (`⌘P`), lupa/color picker (`C`) y grabación ligera de región en MP4/GIF (`ScreenCaptureKit` + `AVAssetWriter`).
 
 ## Aprende Swift 6 con este proyecto
 
