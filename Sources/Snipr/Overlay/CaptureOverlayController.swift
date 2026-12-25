@@ -29,9 +29,9 @@ final class CaptureOverlayController {
     private var currentDisplay: CapturedDisplay?
     private var session: OverlaySession?
 
-    private var onCopy: ((CapturedDisplay, CGRect, [AnnotationItem]) -> Void)?
-    private var onSave: ((CapturedDisplay, CGRect, [AnnotationItem], ExportFormat) -> Void)?
-    private var onQuickSave: ((CapturedDisplay, CGRect, [AnnotationItem], ExportFormat) -> Void)?
+    private var onCopy: ((CapturedDisplay, CGRect, [AnnotationItem], PresentationStyle) -> Void)?
+    private var onSave: ((CapturedDisplay, CGRect, [AnnotationItem], ExportFormat, PresentationStyle) -> Void)?
+    private var onQuickSave: ((CapturedDisplay, CGRect, [AnnotationItem], ExportFormat, PresentationStyle) -> Void)?
     private var onOCR: ((CapturedDisplay, CGRect, [AnnotationItem]) -> Void)?
     private var onDismiss: (() -> Void)?
 
@@ -42,9 +42,9 @@ final class CaptureOverlayController {
     func present(
         display: CapturedDisplay,
         preferences: CapturePreferences,
-        onCopy: @escaping (CapturedDisplay, CGRect, [AnnotationItem]) -> Void,
-        onSave: @escaping (CapturedDisplay, CGRect, [AnnotationItem], ExportFormat) -> Void,
-        onQuickSave: @escaping (CapturedDisplay, CGRect, [AnnotationItem], ExportFormat) -> Void,
+        onCopy: @escaping (CapturedDisplay, CGRect, [AnnotationItem], PresentationStyle) -> Void,
+        onSave: @escaping (CapturedDisplay, CGRect, [AnnotationItem], ExportFormat, PresentationStyle) -> Void,
+        onQuickSave: @escaping (CapturedDisplay, CGRect, [AnnotationItem], ExportFormat, PresentationStyle) -> Void,
         onOCR: @escaping (CapturedDisplay, CGRect, [AnnotationItem]) -> Void,
         onDismiss: (() -> Void)? = nil
     ) {
@@ -171,7 +171,7 @@ final class CaptureOverlayController {
         commitPendingEdits(in: session)
         let cropRect = session.exportCropRect
         let annotations = session.history.items
-        copyHandler(display, cropRect, annotations)
+        copyHandler(display, cropRect, annotations, session.presentationStyle)
     }
 
     private func triggerSave() {
@@ -184,7 +184,7 @@ final class CaptureOverlayController {
         let cropRect = session.exportCropRect
         let annotations = session.history.items
         let format = session.selectedExportFormat
-        saveHandler(display, cropRect, annotations, format)
+        saveHandler(display, cropRect, annotations, format, session.presentationStyle)
     }
 
     private func triggerQuickSave() {
@@ -197,7 +197,7 @@ final class CaptureOverlayController {
         let cropRect = session.exportCropRect
         let annotations = session.history.items
         let format = session.selectedExportFormat
-        quickSaveHandler(display, cropRect, annotations, format)
+        quickSaveHandler(display, cropRect, annotations, format, session.presentationStyle)
     }
 
     private func triggerOCR() {
@@ -341,6 +341,9 @@ final class CaptureOverlayController {
                 return true
             case "v":
                 session.selectTool(.select)
+                return true
+            case "m":
+                session.cyclePresentationStyle()
                 return true
             case "o":
                 triggerOCR()

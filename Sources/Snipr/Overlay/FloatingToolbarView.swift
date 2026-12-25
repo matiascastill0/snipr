@@ -183,6 +183,42 @@ struct FloatingToolbarView: View {
     private var exportControls: some View {
         HStack(spacing: 6) {
             Menu {
+                ForEach(PresentationStyle.allCases) { style in
+                    Button {
+                        session.presentationStyle = style
+                    } label: {
+                        HStack {
+                            Text(style.displayName)
+                            if session.presentationStyle == style {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: session.presentationStyle.isEnabled ? "rectangle.inset.filled" : "rectangle")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(session.presentationStyle.displayName)
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                }
+                .foregroundStyle(.white.opacity(0.95))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(
+                            session.presentationStyle.isEnabled
+                                ? Color.white.opacity(0.22)
+                                : Color.white.opacity(0.10)
+                        )
+                }
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Estilo de borde y presentación (M)")
+
+            Menu {
                 ForEach(ExportFormat.allCases) { format in
                     Button {
                         session.selectedExportFormat = format

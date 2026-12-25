@@ -55,6 +55,7 @@ final class OverlaySession {
         }
     }
     var blurStyle: BlurStyle
+    var presentationStyle: PresentationStyle
     var selectedExportFormat: ExportFormat
 
     var history = AnnotationHistory()
@@ -90,6 +91,7 @@ final class OverlaySession {
     init(displaySize: CGSize, preferences: CapturePreferences) {
         self.displaySize = displaySize
         self.blurStyle = preferences.blurStyle
+        self.presentationStyle = preferences.presentationStyle
         self.selectedExportFormat = preferences.defaultFormat
     }
 
@@ -117,6 +119,10 @@ final class OverlaySession {
             commitTextEdit()
         }
         activeTool = tool
+    }
+
+    func cyclePresentationStyle() {
+        presentationStyle = presentationStyle.nextStyle
     }
 
     func undo() {

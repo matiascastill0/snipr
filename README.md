@@ -40,6 +40,7 @@ El flujo nativo de capturas en macOS (`⌘⇧4`) tiene dos fricciones diarias: e
 - **Privacidad verificable (Zero-Network):** sin telemetría, sin conexión a internet y sin permiso de *Accesibilidad* (atajos globales vía `Carbon.HIToolbox`).
 - **Anotación in-place estilo Apple:** barra flotante traslúcida (`.ultraThinMaterial`) con posicionamiento inteligente, 8 handles de redimensionado y píldora de dimensiones en vivo.
 - **Censura segura y fail-closed (`B`):** elige entre **Sólido** (bloqueo opaco irreversible recomendado para contraseñas y API keys), **Pixelado** o **Desenfoque**, todos aplanados al píxel y con fallo seguro si no se pueden aplicar.
+- **Modo Presentación y bordes curvos (`M`):** recorta automáticamente tus capturas con **esquinas redondeadas estilo macOS (`12pt`)** sobre fondo transparente (PNG/TIFF/HEIC) o con marcos arquitectónicos (**Grafito, Claro, Océano**) + sombra suave; configurable por defecto en la barra de menú.
 - **OCR 100% offline (`O`):** extrae texto de cualquier captura con `Vision.framework` en memoria (sin archivos temporales ni red) respetando siempre tus zonas censuradas.
 - **Pasos numerados (`N`) y Texto flotante (`T`):** ideales para tutoriales y documentación, aplanados con `CoreText` y protegidos contra caracteres Bidi/Zalgo.
 - **Guardado rápido seguro (`⇧⌘S`):** recuerda tu última carpeta y escribe de forma exclusiva (`O_CREAT | O_EXCL | O_NOFOLLOW`, permisos `0600`) inmune a sobrescrituras y ataques de symlinks.
@@ -60,6 +61,7 @@ El flujo nativo de capturas en macOS (`⌘⇧4`) tiene dos fricciones diarias: e
 | **`N`** | Pasos numerados automáticos (`① ② ③`) |
 | **`T`** | Texto flotante inline (`↵` confirmar · `Esc` cancelar) |
 | **`B`** | Censura: **Sólido** (irreversible), Pixelado o Desenfoque |
+| **`M`** | Alternar estilo de borde / presentación (**Curvo · Grafito · Claro · Océano · Clásico**) |
 | **`V`** | Mover / ajustar el área seleccionada |
 | **`O`** | Extraer texto con OCR offline (`Vision`) al portapapeles |
 | **`⌘ Z` / `⇧ ⌘ Z`** | Deshacer / Rehacer anotación |

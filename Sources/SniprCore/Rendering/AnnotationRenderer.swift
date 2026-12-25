@@ -58,7 +58,8 @@ public final class AnnotationRenderer: AnnotationRendering, @unchecked Sendable 
         baseImage: CGImage,
         displaySize: CGSize,
         cropRect: CGRect,
-        annotations: [AnnotationItem]
+        annotations: [AnnotationItem],
+        presentationStyle: PresentationStyle = .none
     ) throws -> CGImage {
         guard displaySize.width.isFinite,
               displaySize.height.isFinite,
@@ -117,8 +118,9 @@ public final class AnnotationRenderer: AnnotationRendering, @unchecked Sendable 
             throw RenderError.invalidCropRect
         }
 
-        // Fast path: full-display capture with zero annotations needs no bitmap duplication.
-        if annotations.isEmpty && pixelCropRect == imageBounds {
+        // Fast path: full-display capture with zero annotations and no presentation framing
+        // needs no bitmap duplication.
+        if annotations.isEmpty && pixelCropRect == imageBounds && presentationStyle == .none {
             return baseImage
         }
 
@@ -188,7 +190,188 @@ public final class AnnotationRenderer: AnnotationRendering, @unchecked Sendable 
         guard let flattened = context.makeImage() else {
             throw RenderError.imageExtractionFailed
         }
-        return flattened
+        guard presentationStyle != .none else {
+            return flattened
+        }
+        return try applyPresentationStyle(
+            presentationStyle,
+            to: flattened,
+            scale: uniformScale,
+            colorSpace: colorSpace
+        )
+    }
+
+    // MARK: - Presentation Framing & Rounded Corners
+
+    private func applyPresentationStyle(
+        _ style: PresentationStyle,
+        to image: CGImage,
+        scale: CGFloat,
+        colorSpace: CGColorSpace
+    ) throws -> CGImage {
+        let imgWidth = image.width
+        let imgHeight = image.height
+        let radiusPx = min(
+            style.cornerRadius * scale,
+            min(CGFloat(imgWidth), CGFloat(imgHeight)) * 0.5
+        )
+
+        if style == .rounded {
+            // Preserve crisp transparent corners using premultiplied BGRA.
+            let alphaContext = try makeContext(
+                width: imgWidth,
+                height: imgHeight,
+                colorSpace: colorSpace,
+                preserveAlpha: true
+            )
+            let rect = CGRect(x: 0, y: 0, width: imgWidth, height: imgHeight)
+            let clipPath = CGPath(
+                roundedRect: rect,
+                cornerWidth: radiusPx,
+                cornerHeight: radiusPx,
+                transform: nil
+            )
+
+            alphaContext.saveGState()
+            alphaContext.addPath(clipPath)
+            alphaContext.clip()
+            alphaContext.draw(image, in: rect)
+            alphaContext.restoreGState()
+
+            // Ultra-subtle inner hairline so curved edges read crisply on light and dark apps.
+            let strokeWidth = max(1.0, scale * 0.75)
+            let insetRect = rect.insetBy(dx: strokeWidth * 0.5, dy: strokeWidth * 0.5)
+            let insetRadius = max(0.0, radiusPx - strokeWidth * 0.5)
+            let rimPath = CGPath(
+                roundedRect: insetRect,
+                cornerWidth: insetRadius,
+                cornerHeight: insetRadius,
+                transform: nil
+            )
+            alphaContext.addPath(rimPath)
+            alphaContext.setStrokeColor(CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.14))
+            alphaContext.setLineWidth(strokeWidth)
+            alphaContext.strokePath()
+
+            guard let roundedImage = alphaContext.makeImage() else {
+                throw RenderError.imageExtractionFailed
+            }
+            return roundedImage
+        }
+
+        // Framed presentation card: architectural backdrop + soft macOS shadow + rounded screenshot.
+        let padPx = max(4, Int(round(style.padding * scale)))
+        let (totalPad, padOverflow) = padPx.multipliedReportingOverflow(by: 2)
+        guard !padOverflow else { throw RenderError.contextCreationFailed }
+        let (outWidth, wOverflow) = imgWidth.addingReportingOverflow(totalPad)
+        let (outHeight, hOverflow) = imgHeight.addingReportingOverflow(totalPad)
+        guard !wOverflow, !hOverflow else { throw RenderError.contextCreationFailed }
+
+        let cardContext = try makeContext(
+            width: outWidth,
+            height: outHeight,
+            colorSpace: colorSpace,
+            preserveAlpha: false
+        )
+        let fullRect = CGRect(x: 0, y: 0, width: outWidth, height: outHeight)
+
+        // 1. Refined architectural linear gradient backdrop.
+        let (topColor, bottomColor, shadowAlpha, rimColor): (CGColor, CGColor, CGFloat, CGColor) = {
+            switch style {
+            case .graphite:
+                return (
+                    CGColor(srgbRed: 0.149, green: 0.153, blue: 0.173, alpha: 1.0), // #26272C
+                    CGColor(srgbRed: 0.075, green: 0.078, blue: 0.090, alpha: 1.0), // #131417
+                    0.42,
+                    CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.16)
+                )
+            case .pearl:
+                return (
+                    CGColor(srgbRed: 0.961, green: 0.965, blue: 0.980, alpha: 1.0), // #F5F6FA
+                    CGColor(srgbRed: 0.894, green: 0.902, blue: 0.933, alpha: 1.0), // #E4E6EE
+                    0.20,
+                    CGColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: 0.08)
+                )
+            case .ocean:
+                return (
+                    CGColor(srgbRed: 0.125, green: 0.212, blue: 0.341, alpha: 1.0), // #203657
+                    CGColor(srgbRed: 0.078, green: 0.118, blue: 0.196, alpha: 1.0), // #141E32
+                    0.40,
+                    CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.18)
+                )
+            case .none, .rounded:
+                return (
+                    CGColor(srgbRed: 0.11, green: 0.11, blue: 0.12, alpha: 1.0),
+                    CGColor(srgbRed: 0.06, green: 0.06, blue: 0.07, alpha: 1.0),
+                    0.35,
+                    CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.15)
+                )
+            }
+        }()
+
+        if let gradient = CGGradient(
+            colorsSpace: colorSpace,
+            colors: [topColor, bottomColor] as CFArray,
+            locations: [0.0, 1.0]
+        ) {
+            cardContext.drawLinearGradient(
+                gradient,
+                start: CGPoint(x: 0, y: fullRect.maxY),
+                end: CGPoint(x: fullRect.maxX, y: 0),
+                options: []
+            )
+        } else {
+            cardContext.setFillColor(bottomColor)
+            cardContext.fill(fullRect)
+        }
+
+        let imageRect = CGRect(x: padPx, y: padPx, width: imgWidth, height: imgHeight)
+        let roundedPath = CGPath(
+            roundedRect: imageRect,
+            cornerWidth: radiusPx,
+            cornerHeight: radiusPx,
+            transform: nil
+        )
+
+        // 2. Soft macOS elevation drop shadow behind the rounded screenshot.
+        cardContext.saveGState()
+        cardContext.setShadow(
+            offset: CGSize(width: 0, height: -8.0 * scale),
+            blur: 18.0 * scale,
+            color: CGColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: shadowAlpha)
+        )
+        cardContext.setFillColor(CGColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: 1.0))
+        cardContext.addPath(roundedPath)
+        cardContext.fillPath()
+        cardContext.restoreGState()
+
+        // 3. Draw clipped rounded screenshot.
+        cardContext.saveGState()
+        cardContext.addPath(roundedPath)
+        cardContext.clip()
+        cardContext.draw(image, in: imageRect)
+        cardContext.restoreGState()
+
+        // 4. Crisp 1px architectural hairline rim.
+        let rimWidth = max(1.0, scale * 0.75)
+        let rimRect = imageRect.insetBy(dx: rimWidth * 0.5, dy: rimWidth * 0.5)
+        let rimRadius = max(0.0, radiusPx - rimWidth * 0.5)
+        cardContext.addPath(
+            CGPath(
+                roundedRect: rimRect,
+                cornerWidth: rimRadius,
+                cornerHeight: rimRadius,
+                transform: nil
+            )
+        )
+        cardContext.setStrokeColor(rimColor)
+        cardContext.setLineWidth(rimWidth)
+        cardContext.strokePath()
+
+        guard let framed = cardContext.makeImage() else {
+            throw RenderError.imageExtractionFailed
+        }
+        return framed
     }
 
     // MARK: - Context Creation
@@ -203,12 +386,13 @@ public final class AnnotationRenderer: AnnotationRendering, @unchecked Sendable 
     private func makeContext(
         width: Int,
         height: Int,
-        colorSpace: CGColorSpace
+        colorSpace: CGColorSpace,
+        preserveAlpha: Bool = false
     ) throws -> CGContext {
-        // Native opaque BGRX matches ScreenCaptureKit's 32BGRA with zero R<->B swizzle
-        // and strips unnecessary alpha channels on PNG/JPEG/HEIC export.
-        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue
-            | CGImageAlphaInfo.noneSkipFirst.rawValue
+        // Native BGRX (opaque) for sharp crops or premultiplied BGRA when transparent
+        // rounded corners are requested — zero R<->B swizzle from ScreenCaptureKit.
+        let alphaInfo: CGImageAlphaInfo = preserveAlpha ? .premultipliedFirst : .noneSkipFirst
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | alphaInfo.rawValue
 
         let created = CGContext(
             data: nil,

@@ -494,11 +494,21 @@ struct SelectionAndCanvasView: View {
     // MARK: - Dimmed Backdrop
 
     private var dimmedBackdrop: some View {
-        Canvas { context, size in
+        let cornerRadius = session.presentationStyle.cornerRadius
+        return Canvas { context, size in
             var path = Path()
             path.addRect(CGRect(origin: .zero, size: size))
             if let rect = session.selectionRect, rect.width > 0, rect.height > 0 {
-                path.addRect(rect)
+                if cornerRadius > 0 {
+                    let clampedRadius = min(cornerRadius, min(rect.width, rect.height) * 0.5)
+                    path.addRoundedRect(
+                        in: rect,
+                        cornerSize: CGSize(width: clampedRadius, height: clampedRadius),
+                        style: .continuous
+                    )
+                } else {
+                    path.addRect(rect)
+                }
             }
             context.fill(
                 path,
@@ -739,8 +749,13 @@ struct SelectionAndCanvasView: View {
 
     @ViewBuilder
     private func selectionChrome(for rect: CGRect) -> some View {
-        // Crisp 1pt hairline border + subtle dark outer contrast shadow
-        Rectangle()
+        let cornerRadius = min(
+            session.presentationStyle.cornerRadius,
+            min(rect.width, rect.height) * 0.5
+        )
+
+        // Crisp 1pt hairline border (matches curved corners live when Presentation Style is active)
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             .strokeBorder(Color.white.opacity(0.95), lineWidth: 1)
             .shadow(color: .black.opacity(0.45), radius: 2, x: 0, y: 0)
             .frame(width: rect.width, height: rect.height)

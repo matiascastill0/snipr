@@ -257,23 +257,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 controller.present(
                     display: captured,
                     preferences: self.state.preferences,
-                    onCopy: { [weak self] display, cropRect, annotations in
-                        self?.copyFlattened(captured: display, cropRect: cropRect, annotations: annotations)
+                    onCopy: { [weak self] display, cropRect, annotations, presentationStyle in
+                        self?.copyFlattened(
+                            captured: display,
+                            cropRect: cropRect,
+                            annotations: annotations,
+                            presentationStyle: presentationStyle
+                        )
                     },
-                    onSave: { [weak self] display, cropRect, annotations, format in
+                    onSave: { [weak self] display, cropRect, annotations, format, presentationStyle in
                         self?.saveFlattened(
                             captured: display,
                             cropRect: cropRect,
                             annotations: annotations,
-                            format: format
+                            format: format,
+                            presentationStyle: presentationStyle
                         )
                     },
-                    onQuickSave: { [weak self] display, cropRect, annotations, format in
+                    onQuickSave: { [weak self] display, cropRect, annotations, format, presentationStyle in
                         self?.quickSaveFlattened(
                             captured: display,
                             cropRect: cropRect,
                             annotations: annotations,
-                            format: format
+                            format: format,
+                            presentationStyle: presentationStyle
                         )
                     },
                     onOCR: { [weak self] display, cropRect, redactions in
@@ -302,7 +309,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func copyFlattened(
         captured: CapturedDisplay,
         cropRect: CGRect,
-        annotations: [AnnotationItem]
+        annotations: [AnnotationItem],
+        presentationStyle: PresentationStyle
     ) {
         let screenFrame = captured.screenFrame
         let scaleFactor = captured.scaleFactor
@@ -323,7 +331,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                         baseImage: captured.image,
                         displaySize: captured.logicalSize,
                         cropRect: cropRect,
-                        annotations: annotations
+                        annotations: annotations,
+                        presentationStyle: presentationStyle
                     )
                     return exporter.prepareClipboardPayloads(flattened, scaleFactor: scaleFactor)
                 }.value
@@ -356,7 +365,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         captured: CapturedDisplay,
         cropRect: CGRect,
         annotations: [AnnotationItem],
-        format: ExportFormat
+        format: ExportFormat,
+        presentationStyle: PresentationStyle
     ) {
         guard !isPresentingSavePanel else { return }
         isPresentingSavePanel = true
@@ -383,7 +393,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                         baseImage: captured.image,
                         displaySize: captured.logicalSize,
                         cropRect: cropRect,
-                        annotations: annotations
+                        annotations: annotations,
+                        presentationStyle: presentationStyle
                     )
                 }.value
             } catch {
@@ -451,7 +462,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         captured: CapturedDisplay,
         cropRect: CGRect,
         annotations: [AnnotationItem],
-        format: ExportFormat
+        format: ExportFormat,
+        presentationStyle: PresentationStyle
     ) {
         guard let saveDirectory = exporter.validatedSaveDirectory(
             from: state.preferences.lastSaveDirectoryPath
@@ -461,7 +473,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 captured: captured,
                 cropRect: cropRect,
                 annotations: annotations,
-                format: format
+                format: format,
+                presentationStyle: presentationStyle
             )
             return
         }
@@ -485,7 +498,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                         baseImage: captured.image,
                         displaySize: captured.logicalSize,
                         cropRect: cropRect,
-                        annotations: annotations
+                        annotations: annotations,
+                        presentationStyle: presentationStyle
                     )
                     let encodedData = try exporter.encode(
                         flattened,

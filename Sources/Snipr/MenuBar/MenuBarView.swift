@@ -18,6 +18,7 @@ struct MenuBarView: View {
         ("N", "Pasos"),
         ("T", "Texto"),
         ("B", "Ocultar"),
+        ("M", "Borde curvo"),
         ("O", "OCR"),
         ("⌘C", "Copiar"),
         ("⌘S", "Guardar"),
@@ -192,6 +193,21 @@ struct MenuBarView: View {
                         .controlSize(.small)
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
+            HStack {
+                Text("Bordes y Presentación")
+                    .font(.system(size: 12, weight: .medium))
+                Spacer()
+                Picker("Bordes y Presentación", selection: $state.preferences.presentationStyle) {
+                    ForEach(PresentationStyle.allCases) { style in
+                        Text(style.displayName).tag(style)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
             }
 
             VStack(alignment: .leading, spacing: 5) {

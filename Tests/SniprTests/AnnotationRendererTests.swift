@@ -626,4 +626,61 @@ struct AnnotationRendererTests {
         let capped = AnnotationKind.sanitizeText(zalgo)
         #expect(capped.unicodeScalars.count <= AnnotationKind.maxTextScalarCount)
     }
+
+    // MARK: - Presentation Mode & Rounded Corners Tests
+
+    @Test("Rounded presentation style clips outer corners to transparent alpha while preserving interior")
+    func roundedPresentationClipsTransparentCorners() throws {
+        let base = try makeRetinaTestImage()
+        let output = try renderer.render(
+            baseImage: base,
+            displaySize: displaySize,
+            cropRect: CGRect(x: 100, y: 0, width: 100, height: 100), // 200x200px solid navy
+            annotations: [],
+            presentationStyle: .rounded
+        )
+
+        #expect(output.width == 200)
+        #expect(output.height == 200)
+
+        // Exact top-left and bottom-right corner pixels must be fully transparent (alpha == 0).
+        #expect(try pixel(in: output, x: 0, y: 0).a == 0)
+        #expect(try pixel(in: output, x: 199, y: 199).a == 0)
+
+        // Center pixel must remain opaque navy.
+        let center = try pixel(in: output, x: 100, y: 100)
+        #expect(center == RGBA(r: 20, g: 40, b: 80, a: 255))
+    }
+
+    @Test("Framed presentation styles add 2x Retina padding, backdrop, and keep annotations flattened inside")
+    func framedPresentationAddsPaddingAndPreservesAnnotations() throws {
+        let base = try makeRetinaTestImage()
+        let redBox = AnnotationItem(
+            kind: .rectangle(origin: CGPoint(x: 115, y: 15), end: CGPoint(x: 185, y: 85)),
+            color: .red,
+            strokeWidth: .medium
+        )
+
+        for style in [PresentationStyle.graphite, .pearl, .ocean] {
+            let output = try renderer.render(
+                baseImage: base,
+                displaySize: displaySize,
+                cropRect: CGRect(x: 100, y: 0, width: 100, height: 100), // 200x200px crop
+                annotations: [redBox],
+                presentationStyle: style
+            )
+
+            // 28pt padding * 2x scale = 56px per side -> 200 + 112 = 312px.
+            #expect(output.width == 312)
+            #expect(output.height == 312)
+
+            // Outer corner is opaque backdrop (alpha == 255).
+            #expect(try pixel(in: output, x: 2, y: 2).a == 255)
+
+            // Red rectangle border shifted by 56px padding: logical (150, 15) -> crop (100, 30) -> framed (156, 86).
+            let borderPixel = try pixel(in: output, x: 156, y: 86)
+            #expect(borderPixel.r > 200)
+            #expect(borderPixel.g < 90)
+        }
+    }
 }

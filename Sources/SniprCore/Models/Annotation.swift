@@ -309,11 +309,63 @@ public enum ScreenCaptureError: LocalizedError, Sendable {
     }
 }
 
+/// Presentation framing applied to the flattened screenshot on export/copy.
+///
+/// - `none`: Classic sharp-corner crop with zero padding.
+/// - `rounded`: Clean 12pt macOS curved corners with transparent outer pixels (PNG/TIFF/HEIC).
+/// - `graphite` / `pearl` / `ocean`: Curved corners + soft macOS drop shadow + architectural backdrop.
+public enum PresentationStyle: String, CaseIterable, Identifiable, Sendable, Codable {
+    case none
+    case rounded
+    case graphite
+    case pearl
+    case ocean
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .none: return "Clásico"
+        case .rounded: return "Curvo"
+        case .graphite: return "Grafito"
+        case .pearl: return "Claro"
+        case .ocean: return "Océano"
+        }
+    }
+
+    public var isEnabled: Bool {
+        self != .none
+    }
+
+    /// Logical corner radius in display points.
+    public var cornerRadius: CGFloat {
+        self == .none ? 0.0 : 12.0
+    }
+
+    /// Logical outer backdrop padding in display points.
+    public var padding: CGFloat {
+        switch self {
+        case .none, .rounded:
+            return 0.0
+        case .graphite, .pearl, .ocean:
+            return 28.0
+        }
+    }
+
+    /// Cycles cleanly through presentation styles when pressing `M`.
+    public var nextStyle: PresentationStyle {
+        let all = Self.allCases
+        guard let idx = all.firstIndex(of: self) else { return .rounded }
+        return all[(idx + 1) % all.count]
+    }
+}
+
 /// Persisted user preferences for fast, frictionless exports.
 public struct CapturePreferences: Equatable, Sendable {
     public var defaultFormat: ExportFormat
     public var compressionQuality: Double
     public var blurStyle: BlurStyle
+    public var presentationStyle: PresentationStyle
     public var showCursorInCapture: Bool
     /// Last directory explicitly selected by the user for saving (used by `⌘S` and Quick Save `⇧⌘S`).
     public var lastSaveDirectoryPath: String?
@@ -322,6 +374,7 @@ public struct CapturePreferences: Equatable, Sendable {
         defaultFormat: ExportFormat = .png,
         compressionQuality: Double = 0.9,
         blurStyle: BlurStyle = .solid,
+        presentationStyle: PresentationStyle = .rounded,
         showCursorInCapture: Bool = false,
         lastSaveDirectoryPath: String? = nil
     ) {
@@ -330,6 +383,7 @@ public struct CapturePreferences: Equatable, Sendable {
             ? min(max(compressionQuality, 0.5), 1.0)
             : 0.9
         self.blurStyle = blurStyle
+        self.presentationStyle = presentationStyle
         self.showCursorInCapture = showCursorInCapture
         self.lastSaveDirectoryPath = lastSaveDirectoryPath
     }
@@ -338,6 +392,7 @@ public struct CapturePreferences: Equatable, Sendable {
         static let defaultFormat = "Snipr.defaultFormat"
         static let compressionQuality = "Snipr.compressionQuality"
         static let blurStyle = "Snipr.blurStyle"
+        static let presentationStyle = "Snipr.presentationStyle"
         static let showCursor = "Snipr.showCursorInCapture"
         static let lastSaveDirectoryPath = "Snipr.lastSaveDirectoryPath"
     }
@@ -350,6 +405,8 @@ public struct CapturePreferences: Equatable, Sendable {
             : 0.9
         let blur = defaults.string(forKey: Keys.blurStyle)
             .flatMap(BlurStyle.init(rawValue:)) ?? .solid
+        let presentation = defaults.string(forKey: Keys.presentationStyle)
+            .flatMap(PresentationStyle.init(rawValue:)) ?? .rounded
         let showCursor = defaults.bool(forKey: Keys.showCursor)
         let lastDir = defaults.string(forKey: Keys.lastSaveDirectoryPath)
 
@@ -357,6 +414,7 @@ public struct CapturePreferences: Equatable, Sendable {
             defaultFormat: format,
             compressionQuality: quality,
             blurStyle: blur,
+            presentationStyle: presentation,
             showCursorInCapture: showCursor,
             lastSaveDirectoryPath: lastDir
         )
@@ -366,6 +424,7 @@ public struct CapturePreferences: Equatable, Sendable {
         defaults.set(defaultFormat.rawValue, forKey: Keys.defaultFormat)
         defaults.set(compressionQuality, forKey: Keys.compressionQuality)
         defaults.set(blurStyle.rawValue, forKey: Keys.blurStyle)
+        defaults.set(presentationStyle.rawValue, forKey: Keys.presentationStyle)
         defaults.set(showCursorInCapture, forKey: Keys.showCursor)
         if let lastSaveDirectoryPath, !lastSaveDirectoryPath.isEmpty {
             defaults.set(lastSaveDirectoryPath, forKey: Keys.lastSaveDirectoryPath)

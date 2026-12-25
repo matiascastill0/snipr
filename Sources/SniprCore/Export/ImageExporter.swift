@@ -50,13 +50,57 @@ public final class ImageExporter: ImageExporting, Sendable {
             ]
         }
 
-        CGImageDestinationAddImage(destination, image, propertyMap as CFDictionary)
+        let imageToEncode: CGImage
+        if format == .jpeg, imageHasAlpha(image), let opaqueImage = flattenOntoWhite(image) {
+            imageToEncode = opaqueImage
+        } else {
+            imageToEncode = image
+        }
+
+        CGImageDestinationAddImage(destination, imageToEncode, propertyMap as CFDictionary)
 
         guard CGImageDestinationFinalize(destination) else {
             throw ExportError.finalizationFailed(format)
         }
 
         return mutableData as Data
+    }
+
+    private func imageHasAlpha(_ image: CGImage) -> Bool {
+        switch image.alphaInfo {
+        case .none, .noneSkipFirst, .noneSkipLast:
+            return false
+        default:
+            return true
+        }
+    }
+
+    /// Composites transparent rounded corners onto crisp white when saving as JPEG
+    /// (since JPEG lacks an alpha channel and would otherwise render black corners).
+    private func flattenOntoWhite(_ image: CGImage) -> CGImage? {
+        let colorSpace: CGColorSpace = {
+            if let cs = image.colorSpace, cs.model == .rgb {
+                return cs
+            }
+            return CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        }()
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue
+        guard let ctx = CGContext(
+            data: nil,
+            width: image.width,
+            height: image.height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return nil
+        }
+        let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(rect)
+        ctx.draw(image, in: rect)
+        return ctx.makeImage()
     }
 
     /// Pre-encodes PNG and LZW-compressed TIFF payloads off the main thread for instant pasteboard writes.

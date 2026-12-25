@@ -21,8 +21,26 @@ public protocol AnnotationRendering: Sendable {
         baseImage: CGImage,
         displaySize: CGSize,
         cropRect: CGRect,
-        annotations: [AnnotationItem]
+        annotations: [AnnotationItem],
+        presentationStyle: PresentationStyle
     ) throws -> CGImage
+}
+
+public extension AnnotationRendering {
+    func render(
+        baseImage: CGImage,
+        displaySize: CGSize,
+        cropRect: CGRect,
+        annotations: [AnnotationItem]
+    ) throws -> CGImage {
+        try render(
+            baseImage: baseImage,
+            displaySize: displaySize,
+            cropRect: cropRect,
+            annotations: annotations,
+            presentationStyle: .none
+        )
+    }
 }
 
 /// Errors thrown by the rendering pipeline.
