@@ -620,10 +620,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
         config.arguments = ["--relaunch"]
-        NSWorkspace.shared.openApplication(at: bundleURL, configuration: config) { _, _ in
-            Task { @MainActor in
-                NSApplication.shared.terminate(nil)
-            }
+
+        Task { @MainActor in
+            _ = try? await NSWorkspace.shared.openApplication(at: bundleURL, configuration: config)
+            NSApplication.shared.terminate(nil)
         }
     }
 
