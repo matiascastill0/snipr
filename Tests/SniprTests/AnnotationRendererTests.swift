@@ -483,4 +483,147 @@ struct AnnotationRendererTests {
         #expect(first.height == second.height)
         #expect(try pixel(in: first, x: 80, y: 80) == pixel(in: second, x: 80, y: 80))
     }
+
+    // MARK: - Step Badge & Text Annotation Tests (v1.1)
+
+    @Test("Step badge renders colored circle and contrasting numeral at exact top-left coordinates without Y-flip")
+    func stepBadgeRendersCircleAndContrastingNumeralAtTopLeftCoordinates() throws {
+        let base = try makeRetinaTestImage()
+
+        // Red badge #1 in top-right dark-navy quadrant at logical (140, 40) -> pixel (280, 80), radius 16pt (32px).
+        let redStep = AnnotationItem(
+            kind: .step(center: CGPoint(x: 140, y: 40), number: 1),
+            color: .red,
+            strokeWidth: .thick
+        )
+
+        // Yellow badge #88 in top-right quadrant at logical (175, 70) -> pixel (350, 140), radius 13.5pt (27px).
+        let yellowStep = AnnotationItem(
+            kind: .step(center: CGPoint(x: 175, y: 70), number: 88),
+            color: .yellow,
+            strokeWidth: .medium
+        )
+
+        let output = try renderer.render(
+            baseImage: base,
+            displaySize: displaySize,
+            cropRect: CGRect(origin: .zero, size: displaySize),
+            annotations: [redStep, yellowStep]
+        )
+
+        // Inside the red badge circle away from the centered "1" stroke (logical (128, 40) -> pixel (256, 80)): red fill.
+        let redFillPixel = try pixel(in: output, x: 256, y: 80)
+        #expect(redFillPixel.r > 220)
+        #expect(redFillPixel.g < 90)
+        #expect(redFillPixel.b < 80)
+
+        // Near the center of the red badge (pixels 270...290, 68...92), white numeral pixels must exist.
+        var whiteNumeralPixels = 0
+        for y in 68...92 {
+            for x in 270...290 {
+                let p = try pixel(in: output, x: x, y: y)
+                if p.r > 235 && p.g > 235 && p.b > 235 {
+                    whiteNumeralPixels += 1
+                }
+            }
+        }
+        #expect(whiteNumeralPixels > 25)
+
+        // Inside the yellow badge near center (pixels 334...366, 128...152), dark obsidian numeral pixels must exist.
+        var darkNumeralPixels = 0
+        var yellowFillPixels = 0
+        for y in 128...152 {
+            for x in 334...366 {
+                let p = try pixel(in: output, x: x, y: y)
+                if p.r < 50 && p.g < 50 && p.b < 55 {
+                    darkNumeralPixels += 1
+                } else if p.r > 220 && p.g > 180 && p.b < 40 {
+                    yellowFillPixels += 1
+                }
+            }
+        }
+        #expect(darkNumeralPixels > 30)
+        #expect(yellowFillPixels > 40)
+
+        // Y-mirrored position in bottom-right quadrant (pixel 280, 320) must remain untouched dark gray (no Y-flip!).
+        #expect(try pixel(in: output, x: 280, y: 320) == RGBA(r: 60, g: 60, b: 60, a: 255))
+    }
+
+    @Test("Text annotation renders backdrop pill and glyphs at exact top-left coordinates without Y-flip")
+    func textAnnotationRendersBackdropAndGlyphsAtTopLeftCoordinates() throws {
+        let base = try makeRetinaTestImage()
+
+        // White text on dark-navy top-right quadrant at logical (110, 20) -> pixel (220, 40).
+        let textItem = AnnotationItem(
+            kind: .text(origin: CGPoint(x: 110, y: 20), content: "HELLO", fontSize: 18),
+            color: .white,
+            strokeWidth: .medium
+        )
+
+        let output = try renderer.render(
+            baseImage: base,
+            displaySize: displaySize,
+            cropRect: CGRect(origin: .zero, size: displaySize),
+            annotations: [textItem]
+        )
+
+        // Top-left padding area of the matte obsidian backdrop pill (logical (112, 22) -> pixel (224, 44)):
+        // blended dark obsidian over (20, 40, 80) navy -> significantly darker blue channel (< 40).
+        let pillCornerPixel = try pixel(in: output, x: 224, y: 44)
+        #expect(pillCornerPixel.b < 40)
+        #expect(pillCornerPixel.r < 35)
+
+        // Inside the glyph band (logical x: 116...175, y: 23...45 -> pixels x: 232...350, y: 46...90),
+        // crisp bright white text pixels must be rendered.
+        var brightTextPixels = 0
+        for y in stride(from: 46, through: 90, by: 2) {
+            for x in stride(from: 232, through: 350, by: 2) {
+                let p = try pixel(in: output, x: x, y: y)
+                if p.r > 220 && p.g > 220 && p.b > 220 {
+                    brightTextPixels += 1
+                }
+            }
+        }
+        #expect(brightTextPixels > 40)
+
+        // Y-mirrored location in bottom-right quadrant (pixel 260, 340) must remain untouched dark gray (no Y-flip!).
+        #expect(try pixel(in: output, x: 260, y: 340) == RGBA(r: 60, g: 60, b: 60, a: 255))
+    }
+
+    @Test("Text sanitization strips control chars, caps at 240 chars, and skips empty text cleanly")
+    func textSanitizationAndEmptyTextNoOp() throws {
+        // Control characters (NUL, bell, newline, DEL) are stripped while preserving spaces.
+        let dirty = "\u{0000}\u{0007}  Hello\nWorld\u{007F}  "
+        #expect(AnnotationKind.sanitizeText(dirty) == "HelloWorld")
+
+        // Overlong strings are safely capped to AnnotationKind.maxTextLength (240).
+        let huge = String(repeating: "A", count: 500)
+        #expect(AnnotationKind.sanitizeText(huge).count == AnnotationKind.maxTextLength)
+
+        // Empty / control-only text must be a safe no-op leaving pixels byte-identical.
+        let base = try makeRetinaTestImage()
+        let emptyText = AnnotationItem(
+            kind: .text(origin: CGPoint(x: 115, y: 25), content: "   \n\t\u{0000}  ", fontSize: 20),
+            color: .white
+        )
+        let rendered = try renderer.render(
+            baseImage: base,
+            displaySize: displaySize,
+            cropRect: CGRect(origin: .zero, size: displaySize),
+            annotations: [emptyText]
+        )
+
+        #expect(try pixel(in: rendered, x: 240, y: 60) == pixel(in: base, x: 240, y: 60))
+        #expect(try pixel(in: rendered, x: 300, y: 100) == pixel(in: base, x: 300, y: 100))
+    }
+
+    @Test("Text sanitization strips Bidi spoofing, C1 controls, and caps Zalgo combining scalars")
+    func sanitizeTextNeutralizesBidiAndZalgo() {
+        let bidiAndC1 = "Hello\u{202E}dlroW\u{0085}\u{2028}OK"
+        #expect(AnnotationKind.sanitizeText(bidiAndC1) == "HellodlroWOK")
+
+        let zalgo = "A" + String(repeating: "\u{0301}", count: 5_000)
+        let capped = AnnotationKind.sanitizeText(zalgo)
+        #expect(capped.unicodeScalars.count <= AnnotationKind.maxTextScalarCount)
+    }
 }

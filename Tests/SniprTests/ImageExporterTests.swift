@@ -184,4 +184,125 @@ struct ImageExporterTests {
         let loaded = CapturePreferences.load(from: defaults)
         #expect(loaded == custom)
     }
+
+    // MARK: - Quick Save Security & Collision Tests (v1.1)
+
+    @Test("validatedSaveDirectory accepts writable directories and rejects non-existent paths, files, NULs, and symlinks")
+    func validatedSaveDirectorySecurityChecks() throws {
+        let fm = FileManager.default
+        let rootDir = fm.temporaryDirectory.appendingPathComponent(
+            "SniprExporterTests-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try fm.createDirectory(at: rootDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: rootDir) }
+
+        // 1. Valid real writable directory is accepted and canonicalized.
+        let validURL = exporter.validatedSaveDirectory(from: rootDir.path)
+        #expect(validURL != nil)
+        #expect(validURL?.path == rootDir.resolvingSymlinksInPath().standardizedFileURL.path)
+
+        // 2. Reject nil, empty, relative, traversal, and NUL-containing paths.
+        #expect(exporter.validatedSaveDirectory(from: nil) == nil)
+        #expect(exporter.validatedSaveDirectory(from: "") == nil)
+        #expect(exporter.validatedSaveDirectory(from: "relative/path") == nil)
+        #expect(exporter.validatedSaveDirectory(from: "\(rootDir.path)/../") == nil)
+        #expect(exporter.validatedSaveDirectory(from: "\(rootDir.path)\0evil") == nil)
+
+        // 3. Reject non-existent directory path.
+        let missingDir = rootDir.appendingPathComponent("DoesNotExist", isDirectory: true)
+        #expect(exporter.validatedSaveDirectory(from: missingDir.path) == nil)
+
+        // 4. Reject a regular file path.
+        let regularFile = rootDir.appendingPathComponent("note.txt", isDirectory: false)
+        try Data("hello".utf8).write(to: regularFile)
+        #expect(exporter.validatedSaveDirectory(from: regularFile.path) == nil)
+
+        // 5. Reject a symlink pointing to a real writable directory (final or ancestor component).
+        let childDir = rootDir.appendingPathComponent("real-child", isDirectory: true)
+        try fm.createDirectory(at: childDir, withIntermediateDirectories: true)
+        let symlinkURL = rootDir.appendingPathComponent("symlink-dir", isDirectory: false)
+        try fm.createSymbolicLink(at: symlinkURL, withDestinationURL: rootDir)
+        #expect(exporter.validatedSaveDirectory(from: symlinkURL.path) == nil)
+        #expect(exporter.validatedSaveDirectory(from: symlinkURL.path + "/") == nil)
+        #expect(exporter.validatedSaveDirectory(from: symlinkURL.appendingPathComponent("real-child").path) == nil)
+    }
+
+    @Test("writeExclusively creates owner-only 0600 files atomically without overwriting collisions")
+    func writeExclusivelyPreventsTOCTOUOverwriteAndSets0600() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent(
+            "SniprExclusiveWriteTests-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        var components = DateComponents()
+        components.year = 2026
+        components.month = 12
+        components.day = 25
+        components.hour = 11
+        components.minute = 30
+        components.second = 0
+        components.timeZone = .current
+        let fixedDate = try #require(Calendar(identifier: .gregorian).date(from: components))
+
+        let firstURL = try exporter.writeExclusively(
+            Data("first".utf8),
+            toDirectoryPath: tempDir.path,
+            format: .png,
+            date: fixedDate
+        )
+        let secondURL = try exporter.writeExclusively(
+            Data("second".utf8),
+            toDirectoryPath: tempDir.path,
+            format: .png,
+            date: fixedDate
+        )
+
+        #expect(firstURL.lastPathComponent == "Snipr-2026-12-25-113000.png")
+        #expect(secondURL.lastPathComponent == "Snipr-2026-12-25-113000-2.png")
+        #expect(try Data(contentsOf: firstURL) == Data("first".utf8))
+        #expect(try Data(contentsOf: secondURL) == Data("second".utf8))
+
+        let attrs = try fm.attributesOfItem(atPath: firstURL.path)
+        let permissions = try #require(attrs[.posixPermissions] as? Int)
+        #expect(permissions == 0o600)
+    }
+
+    @Test("uniqueFileURL returns base filename when free and appends -2 / -3 to prevent silent overwrites")
+    func uniqueFileURLPreventsSilentOverwrite() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent(
+            "SniprUniqueURLTests-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        var components = DateComponents()
+        components.year = 2026
+        components.month = 12
+        components.day = 25
+        components.hour = 11
+        components.minute = 25
+        components.second = 7
+        components.timeZone = .current
+        let fixedDate = try #require(Calendar(identifier: .gregorian).date(from: components))
+
+        // First call: base name is free.
+        let first = exporter.uniqueFileURL(in: tempDir, format: .png, date: fixedDate)
+        #expect(first.lastPathComponent == "Snipr-2026-12-25-112507.png")
+
+        // Create the base file; next call must append -2.
+        try Data("existing-1".utf8).write(to: first)
+        let second = exporter.uniqueFileURL(in: tempDir, format: .png, date: fixedDate)
+        #expect(second.lastPathComponent == "Snipr-2026-12-25-112507-2.png")
+
+        // Create -2 as well; next call must append -3.
+        try Data("existing-2".utf8).write(to: second)
+        let third = exporter.uniqueFileURL(in: tempDir, format: .png, date: fixedDate)
+        #expect(third.lastPathComponent == "Snipr-2026-12-25-112507-3.png")
+    }
 }
