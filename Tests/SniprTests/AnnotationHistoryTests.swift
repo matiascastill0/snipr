@@ -135,4 +135,56 @@ struct AnnotationHistoryTests {
         #expect(!undoAfterClear)
         #expect(!redoAfterClear)
     }
+
+    @Test("Update records single undoable snapshot and preserves item order")
+    func updateIsUndoableAndPreservesOrder() {
+        var history = AnnotationHistory()
+        let first = makeRectItem(x: 10)
+        let second = makeRectItem(x: 60)
+        history.push(first)
+        history.push(second)
+
+        var movedFirst = first
+        movedFirst.kind = .rectangle(origin: CGPoint(x: 120, y: 80), end: CGPoint(x: 160, y: 120))
+        movedFirst.color = .blue
+
+        let didUpdate = history.update(movedFirst)
+        #expect(didUpdate)
+        #expect(history.items == [movedFirst, second])
+
+        // No-op update must not add a redundant undo snapshot.
+        let didNoOpUpdate = history.update(movedFirst)
+        #expect(!didNoOpUpdate)
+
+        let didUndoUpdate = history.undo()
+        #expect(didUndoUpdate)
+        #expect(history.items == [first, second])
+
+        let didRedoUpdate = history.redo()
+        #expect(didRedoUpdate)
+        #expect(history.items == [movedFirst, second])
+    }
+
+    @Test("Remove deletes specific item by ID and is undoable")
+    func removeSpecificItemIsUndoable() {
+        var history = AnnotationHistory()
+        let first = makeRectItem(x: 10)
+        let second = makeRectItem(x: 60)
+        let third = makeRectItem(x: 110)
+        history.push(first)
+        history.push(second)
+        history.push(third)
+
+        let removed = history.remove(id: second.id)
+        #expect(removed == second)
+        #expect(history.items == [first, third])
+
+        let didUndoRemove = history.undo()
+        #expect(didUndoRemove)
+        #expect(history.items == [first, second, third])
+
+        let didRedoRemove = history.redo()
+        #expect(didRedoRemove)
+        #expect(history.items == [first, third])
+    }
 }

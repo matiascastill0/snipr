@@ -157,6 +157,9 @@ final class CaptureOverlayController {
         if session.isEditingText {
             session.commitTextEdit()
         }
+        if session.editingAnnotation != nil {
+            session.finishMoveAnnotation()
+        }
         if session.draftAnnotation != nil {
             session.commitAnnotation()
         }
@@ -275,6 +278,30 @@ final class CaptureOverlayController {
         if (event.keyCode == 36 || event.keyCode == 76) && (modifiers.isEmpty || modifiers == .command) {
             triggerCopy()
             return true
+        }
+
+        // Backspace (51) or Forward Delete (117): delete selected annotation when not editing text.
+        if (event.keyCode == 51 || event.keyCode == 117) && modifiers.isEmpty && !session.isInteracting {
+            if session.deleteSelectedAnnotation() {
+                return true
+            }
+        }
+
+        // Arrow keys (123=left, 124=right, 125=down, 126=up): nudge selected annotation by 1pt (10pt with Shift).
+        if (modifiers.isEmpty || modifiers == .shift) && !session.isInteracting && session.selectedAnnotationID != nil {
+            let step: CGFloat = modifiers == .shift ? 10.0 : 1.0
+            switch event.keyCode {
+            case 123:
+                return session.nudgeSelectedAnnotation(dx: -step, dy: 0)
+            case 124:
+                return session.nudgeSelectedAnnotation(dx: step, dy: 0)
+            case 125:
+                return session.nudgeSelectedAnnotation(dx: 0, dy: step)
+            case 126:
+                return session.nudgeSelectedAnnotation(dx: 0, dy: -step)
+            default:
+                break
+            }
         }
 
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""

@@ -20,11 +20,16 @@ struct SelectionAndCanvasView: View {
     @State private var toolbarSize: CGSize = CGSize(width: 760, height: 44)
     @State private var isDraggingCanvas = false
     @State private var isMovingSelection = false
+    @State private var isDraggingAnnotation = false
+    @State private var pendingInteractItem: AnnotationItem?
     @State private var didHandleClickTool = false
     @State private var pendingStepLocation: CGPoint?
     @State private var pendingTextLocation: CGPoint?
+    @State private var pendingDoubleClickEditItem: AnnotationItem?
+    @State private var lastSelectClickTime: TimeInterval = 0
+    @State private var lastSelectClickItemID: UUID?
     @State private var activeResizeHandle: OverlaySession.ResizeHandle?
-    @FocusState private var isTextFieldFocused: Bool
+    @State private var activeAnnotationHandle: AnnotationHandle?
 
     private static let overlayCoordinateSpace = "SniprOverlaySpace"
 
@@ -68,7 +73,15 @@ struct SelectionAndCanvasView: View {
                 selectionChrome(for: rect)
             }
 
-            // 6.5. Inline floating frosted-glass text editor
+            // 6.25. Selected annotation outline & corner/endpoint handles
+            if session.phase == .editing,
+               !session.isEditingText,
+               let selected = session.selectedAnnotation
+            {
+                annotationSelectionChrome(for: selected)
+            }
+
+            // 6.5. Inline floating frosted-glass text editor (native AppKit NSTextField)
             if let textEdit = session.activeTextEdit {
                 inlineTextEditor(for: textEdit)
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
@@ -110,16 +123,25 @@ struct SelectionAndCanvasView: View {
 
     private var committedAnnotationCanvas: some View {
         let items = session.history.items
+        let hiddenEditingID = session.editingAnnotation?.id
+        let hiddenTextID = session.activeTextEdit?.editingItemID
         return Canvas(opaque: false, rendersAsynchronously: false) { context, _ in
             for item in items {
+                if item.id == hiddenEditingID || item.id == hiddenTextID {
+                    continue
+                }
                 draw(item: item, isDraft: false, in: &context)
             }
         }
     }
 
     private var draftAnnotationCanvas: some View {
+        let editing = session.editingAnnotation
         let draft = session.draftAnnotation
         return Canvas(opaque: false, rendersAsynchronously: false) { context, _ in
+            if let editing {
+                draw(item: editing, isDraft: true, in: &context)
+            }
             if let draft {
                 draw(item: draft, isDraft: true, in: &context)
             }
@@ -562,6 +584,22 @@ struct SelectionAndCanvasView: View {
                 return
             }
 
+            // Continue an in-progress interaction on an existing annotation (click vs drag).
+            if let pending = pendingInteractItem {
+                if !isDraggingAnnotation {
+                    let dragThreshold: CGFloat = (session.activeTool == .text) ? 4.0 : 3.0
+                    if hypot(value.translation.width, value.translation.height) >= dragThreshold {
+                        isDraggingAnnotation = true
+                        NSCursor.closedHand.set()
+                        session.beginMoveAnnotation(pending)
+                        session.updateMoveAnnotation(translation: value.translation)
+                    }
+                } else {
+                    session.updateMoveAnnotation(translation: value.translation)
+                }
+                return
+            }
+
             if didHandleClickTool {
                 // Keep updating step position until mouse release so a drag places only one step.
                 if session.activeTool == .step {
@@ -572,21 +610,53 @@ struct SelectionAndCanvasView: View {
 
             switch session.activeTool {
             case .select:
-                if !isMovingSelection {
-                    guard let rect = session.selectionRect, rect.contains(value.startLocation) else {
+                if isMovingSelection {
+                    session.updateMoveSelection(translation: value.translation)
+                    return
+                }
+
+                if let hit = session.hitTestAnnotation(at: value.startLocation) {
+                    let now = CACurrentMediaTime()
+                    let isDoubleClick = (lastSelectClickItemID == hit.id) && (now - lastSelectClickTime < 0.38)
+                    if isDoubleClick, case .text = hit.kind {
+                        lastSelectClickItemID = nil
+                        lastSelectClickTime = 0
+                        didHandleClickTool = true
+                        pendingDoubleClickEditItem = hit
                         return
                     }
-                    isMovingSelection = true
-                    NSCursor.closedHand.set()
-                    session.beginMoveSelection()
+                    lastSelectClickItemID = hit.id
+                    lastSelectClickTime = now
+                    pendingInteractItem = hit
+                    session.selectAnnotation(hit.id)
+                    return
                 }
+
+                lastSelectClickItemID = nil
+                session.selectAnnotation(nil)
+                guard let rect = session.selectionRect, rect.contains(value.startLocation) else {
+                    return
+                }
+                isMovingSelection = true
+                NSCursor.closedHand.set()
+                session.beginMoveSelection()
                 session.updateMoveSelection(translation: value.translation)
 
             case .step:
+                if let hit = session.hitTestAnnotation(at: value.startLocation), case .step = hit.kind {
+                    pendingInteractItem = hit
+                    session.selectAnnotation(hit.id)
+                    return
+                }
                 didHandleClickTool = true
                 pendingStepLocation = value.startLocation
 
             case .text:
+                if let hit = session.hitTestAnnotation(at: value.startLocation), case .text = hit.kind {
+                    pendingInteractItem = hit
+                    session.selectAnnotation(hit.id)
+                    return
+                }
                 didHandleClickTool = true
                 pendingTextLocation = value.startLocation
 
@@ -607,6 +677,22 @@ struct SelectionAndCanvasView: View {
             session.finishSelection()
 
         case .editing:
+            if isDraggingAnnotation {
+                isDraggingAnnotation = false
+                pendingInteractItem = nil
+                session.finishMoveAnnotation()
+                if session.activeTool == .text {
+                    NSCursor.iBeam.set()
+                } else {
+                    NSCursor.openHand.set()
+                }
+            } else if let pending = pendingInteractItem {
+                pendingInteractItem = nil
+                // In `.text` mode, a clean click on an existing text label opens it for editing.
+                if session.activeTool == .text, case .text = pending.kind {
+                    session.beginEditingExistingText(pending)
+                }
+            }
             if isMovingSelection {
                 isMovingSelection = false
                 session.finishMoveSelection()
@@ -618,7 +704,10 @@ struct SelectionAndCanvasView: View {
             }
             if didHandleClickTool {
                 didHandleClickTool = false
-                if let stepLocation = pendingStepLocation {
+                if let editItem = pendingDoubleClickEditItem {
+                    pendingDoubleClickEditItem = nil
+                    session.beginEditingExistingText(editItem)
+                } else if let stepLocation = pendingStepLocation {
                     pendingStepLocation = nil
                     session.placeStep(at: stepLocation)
                 } else if let textLocation = pendingTextLocation {
@@ -630,7 +719,7 @@ struct SelectionAndCanvasView: View {
     }
 
     private func updateCanvasCursor(at location: CGPoint) {
-        if activeResizeHandle != nil { return }
+        if activeResizeHandle != nil || activeAnnotationHandle != nil || isDraggingAnnotation { return }
         guard session.phase == .editing else {
             NSCursor.crosshair.set()
             return
@@ -638,23 +727,106 @@ struct SelectionAndCanvasView: View {
 
         switch session.activeTool {
         case .select:
-            if let rect = session.selectionRect, rect.contains(location) {
+            if session.hitTestAnnotation(at: location) != nil {
+                NSCursor.openHand.set()
+            } else if let rect = session.selectionRect, rect.contains(location) {
                 NSCursor.openHand.set()
             } else {
                 NSCursor.arrow.set()
             }
         case .text:
             NSCursor.iBeam.set()
+        case .step:
+            if let hit = session.hitTestAnnotation(at: location), case .step = hit.kind {
+                NSCursor.openHand.set()
+            } else {
+                NSCursor.crosshair.set()
+            }
         default:
             NSCursor.crosshair.set()
         }
+    }
+
+    // MARK: - Selected Annotation Chrome (Outline & Resize Handles)
+
+    @ViewBuilder
+    private func annotationSelectionChrome(for item: AnnotationItem) -> some View {
+        let bounds = item.boundingRect()
+        if bounds.width > 0.5 || bounds.height > 0.5 {
+            let padded = bounds.insetBy(dx: -4, dy: -4)
+            let accent = Color(red: 0.04, green: 0.52, blue: 1.0)
+
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .stroke(
+                    accent.opacity(0.95),
+                    style: StrokeStyle(lineWidth: 1.25, dash: [4, 3])
+                )
+                .shadow(color: .black.opacity(0.35), radius: 2, x: 0, y: 0)
+                .frame(width: max(padded.width, 8), height: max(padded.height, 8))
+                .position(x: padded.midX, y: padded.midY)
+                .allowsHitTesting(false)
+
+            ForEach(item.interactiveHandles) { handle in
+                if let pos = item.position(for: handle) {
+                    annotationHandleView(for: item, handle: handle, at: pos)
+                }
+            }
+        }
+    }
+
+    private func annotationHandleView(
+        for item: AnnotationItem,
+        handle: AnnotationHandle,
+        at position: CGPoint
+    ) -> some View {
+        let accent = Color(red: 0.04, green: 0.52, blue: 1.0)
+
+        // Attach `.onHover` and `.gesture` strictly to the 20x20 hitbox BEFORE `.offset`.
+        return ZStack {
+            Color.clear
+                .frame(width: 20, height: 20)
+                .contentShape(Circle())
+
+            Circle()
+                .fill(Color.white)
+                .overlay {
+                    Circle()
+                        .strokeBorder(accent, lineWidth: 1.8)
+                }
+                .shadow(color: .black.opacity(0.32), radius: 2.5, x: 0, y: 1)
+                .frame(width: 9, height: 9)
+        }
+        .frame(width: 20, height: 20)
+        .contentShape(Circle())
+        .onHover { hovering in
+            if hovering {
+                NSCursor.crosshair.set()
+            } else if activeAnnotationHandle == nil {
+                NSCursor.arrow.set()
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.overlayCoordinateSpace))
+                .onChanged { value in
+                    if activeAnnotationHandle == nil {
+                        activeAnnotationHandle = handle
+                        session.beginResizeAnnotation(item)
+                    }
+                    session.updateResizeAnnotation(handle: handle, to: value.location)
+                }
+                .onEnded { _ in
+                    activeAnnotationHandle = nil
+                    session.finishResizeAnnotation()
+                }
+        )
+        .offset(x: position.x - 10, y: position.y - 10)
     }
 
     // MARK: - Inline Floating Frosted-Glass Text Editor
 
     private func inlineTextEditor(for edit: OverlaySession.ActiveTextEdit) -> some View {
         let isDarkText = edit.color == .black
-        let maxFieldWidth = min(420.0, max(180.0, display.logicalSize.width - 32.0))
+        let maxFieldWidth = min(420.0, max(180.0, display.logicalSize.width - 64.0))
         let clampedX = min(max(edit.origin.x, 12.0), max(12.0, display.logicalSize.width - 210.0))
         let clampedY = min(max(edit.origin.y, 12.0), max(12.0, display.logicalSize.height - 52.0))
 
@@ -674,13 +846,43 @@ struct SelectionAndCanvasView: View {
         )
 
         return HStack(spacing: 6) {
-            TextField("Escribe…", text: textBinding)
-                .textFieldStyle(.plain)
-                .font(.system(size: edit.fontSize, weight: .semibold))
-                .foregroundStyle(swiftUIColor(for: edit.color))
-                .focused($isTextFieldFocused)
-                .frame(minWidth: 110, maxWidth: maxFieldWidth)
-                .fixedSize(horizontal: true, vertical: false)
+            // Drag grip lets users reposition the text box even while typing.
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(isDarkText ? Color.black.opacity(0.42) : Color.white.opacity(0.48))
+                .frame(width: 14, height: 22)
+                .contentShape(Rectangle())
+                .onHover { inside in
+                    if inside {
+                        NSCursor.openHand.set()
+                    }
+                }
+                .gesture(
+                    DragGesture(minimumDistance: 1, coordinateSpace: .named(Self.overlayCoordinateSpace))
+                        .onChanged { value in
+                            if !session.isInteracting {
+                                session.isInteracting = true
+                                session.beginMoveActiveTextEdit()
+                                NSCursor.closedHand.set()
+                            }
+                            session.updateMoveActiveTextEdit(translation: value.translation)
+                        }
+                        .onEnded { _ in
+                            session.isInteracting = false
+                            session.finishMoveActiveTextEdit()
+                            NSCursor.openHand.set()
+                        }
+                )
+
+            InlineAnnotationTextField(
+                text: textBinding,
+                color: edit.color,
+                fontSize: edit.fontSize,
+                maxWidth: maxFieldWidth,
+                focusToken: edit.id,
+                onCommit: { session.commitTextEdit() },
+                onCancel: { session.cancelTextEdit() }
+            )
 
             Text("↵")
                 .font(.system(size: 10.5, weight: .semibold, design: .rounded))
@@ -711,38 +913,15 @@ struct SelectionAndCanvasView: View {
         }
         .shadow(color: .black.opacity(0.28), radius: 10, x: 0, y: 4)
         .environment(\.colorScheme, isDarkText ? .light : .dark)
-        .offset(x: clampedX, y: clampedY)
         .onHover { inside in
             if inside {
                 NSCursor.iBeam.set()
             }
         }
-        .onAppear {
-            Task { @MainActor in
-                isTextFieldFocused = true
-            }
-        }
-        .onChange(of: session.activeTextEdit?.origin) { _, newOrigin in
-            if newOrigin != nil {
-                Task { @MainActor in
-                    isTextFieldFocused = true
-                }
-            }
-        }
-        .onChange(of: session.activeTextEdit?.color) { _, _ in
-            if session.isEditingText {
-                Task { @MainActor in
-                    isTextFieldFocused = true
-                }
-            }
-        }
-        .onChange(of: session.activeTextEdit?.fontSize) { _, _ in
-            if session.isEditingText {
-                Task { @MainActor in
-                    isTextFieldFocused = true
-                }
-            }
-        }
+        // Use layout padding (not `.offset`) so the underlying AppKit `NSTextField`
+        // receives its true frame coordinates for exact click & cursor hit-testing.
+        .padding(.leading, clampedX)
+        .padding(.top, clampedY)
     }
 
     // MARK: - Selection Chrome (Border, Dimensions Badge, 8 Handles)

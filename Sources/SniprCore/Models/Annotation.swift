@@ -61,7 +61,7 @@ public enum AnnotationTool: String, CaseIterable, Identifiable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .select: return "Ajustar"
+        case .select: return "Mover / Editar"
         case .rectangle: return "Cuadro"
         case .arrow: return "Flecha"
         case .pen: return "Lápiz"

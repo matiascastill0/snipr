@@ -12,7 +12,7 @@ struct FloatingToolbarView: View {
     let onCancel: () -> Void
 
     private static let orderedTools: [AnnotationTool] = [
-        .rectangle, .arrow, .pen, .highlighter, .step, .text, .blur, .select
+        .select, .rectangle, .arrow, .pen, .highlighter, .step, .text, .blur
     ]
 
     var body: some View {
@@ -21,7 +21,7 @@ struct FloatingToolbarView: View {
 
             toolbarDivider
 
-            if session.activeTool == .blur {
+            if session.shouldShowBlurStylePicker {
                 blurStylePicker
             } else {
                 colorStrip
@@ -174,6 +174,16 @@ struct FloatingToolbarView: View {
                 tooltip: "Rehacer (⌘⇧Z)"
             ) {
                 session.redo()
+            }
+
+            if session.selectedAnnotationID != nil {
+                ToolbarIconButton(
+                    symbolName: "trash",
+                    isSelected: false,
+                    tooltip: "Eliminar elemento seleccionado (⌫)"
+                ) {
+                    session.deleteSelectedAnnotation()
+                }
             }
         }
     }

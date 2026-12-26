@@ -29,6 +29,8 @@ final class OverlaySession {
     }
 
     struct ActiveTextEdit: Equatable {
+        var id: UUID = UUID()
+        var editingItemID: UUID?
         var origin: CGPoint
         var text: String
         var color: AnnotationColor
@@ -42,29 +44,77 @@ final class OverlaySession {
     var activeTool: AnnotationTool = .rectangle
     var activeColor: AnnotationColor = .red {
         didSet {
+            guard !isSyncingSelectionStyle else { return }
             if activeTextEdit != nil {
                 activeTextEdit?.color = activeColor
+            } else {
+                applyStyleToSelectedAnnotation { item in
+                    item.color = activeColor
+                }
             }
         }
     }
     var activeStrokeWidth: StrokeWidth = .medium {
         didSet {
+            guard !isSyncingSelectionStyle else { return }
             if activeTextEdit != nil {
                 activeTextEdit?.fontSize = Self.fontSize(for: activeStrokeWidth)
+            } else {
+                applyStyleToSelectedAnnotation { item in
+                    item.strokeWidth = activeStrokeWidth
+                    if case .text(let origin, let content, _) = item.kind {
+                        item.kind = .text(
+                            origin: origin,
+                            content: content,
+                            fontSize: Self.fontSize(for: activeStrokeWidth)
+                        )
+                    }
+                }
             }
         }
     }
-    var blurStyle: BlurStyle
+    var blurStyle: BlurStyle {
+        didSet {
+            guard !isSyncingSelectionStyle else { return }
+            applyStyleToSelectedAnnotation { item in
+                if case .blur(let origin, let end, _) = item.kind {
+                    item.kind = .blur(origin: origin, end: end, style: blurStyle)
+                }
+            }
+        }
+    }
     var presentationStyle: PresentationStyle
     var selectedExportFormat: ExportFormat
 
     var history = AnnotationHistory()
     var draftAnnotation: AnnotationItem?
+    /// Live 120fps preview of an existing annotation while being dragged or resized.
+    var editingAnnotation: AnnotationItem?
+    var selectedAnnotationID: UUID?
     var activeTextEdit: ActiveTextEdit?
     var isInteracting: Bool = false
 
     var isEditingText: Bool {
         activeTextEdit != nil
+    }
+
+    /// Returns the currently selected annotation (preferring its live dragged/resized copy).
+    var selectedAnnotation: AnnotationItem? {
+        guard let id = selectedAnnotationID else { return nil }
+        if let editing = editingAnnotation, editing.id == id {
+            return editing
+        }
+        return history.items.first { $0.id == id }
+    }
+
+    /// True when the toolbar should display the blur style picker (either blur tool is active
+    /// or the currently selected annotation is a `.blur`).
+    var shouldShowBlurStylePicker: Bool {
+        if activeTool == .blur { return true }
+        if let selected = selectedAnnotation, case .blur = selected.kind {
+            return true
+        }
+        return false
     }
 
     /// Computes the next sequential step badge number from committed history so undoing
@@ -83,6 +133,9 @@ final class OverlaySession {
     @ObservationIgnored private var selectionAnchor: CGPoint?
     @ObservationIgnored private var resizeStartRect: CGRect?
     @ObservationIgnored private var moveStartRect: CGRect?
+    @ObservationIgnored private var manipulateStartItem: AnnotationItem?
+    @ObservationIgnored private var textDragStartOrigin: CGPoint?
+    @ObservationIgnored private var isSyncingSelectionStyle = false
     @ObservationIgnored private var blurPreviewCache: [UUID: (rect: CGRect, style: BlurStyle, image: CGImage)] = [:]
 
     private static let minimumSelectionDimension: CGFloat = 16
@@ -106,17 +159,26 @@ final class OverlaySession {
 
     /// All annotations currently visible on the live canvas, including the in-progress stroke.
     var visibleAnnotations: [AnnotationItem] {
-        if let draft = draftAnnotation {
-            return history.items + [draft]
+        var result = history.items
+        if let editing = editingAnnotation,
+           let idx = result.firstIndex(where: { $0.id == editing.id })
+        {
+            result[idx] = editing
         }
-        return history.items
+        if let draft = draftAnnotation {
+            result.append(draft)
+        }
+        return result
     }
 
-    // MARK: - Tool Selection
+    // MARK: - Tool Selection & History
 
     func selectTool(_ tool: AnnotationTool) {
         if isEditingText {
             commitTextEdit()
+        }
+        if tool != .select {
+            selectedAnnotationID = nil
         }
         activeTool = tool
     }
@@ -127,17 +189,111 @@ final class OverlaySession {
 
     func undo() {
         if history.undo() {
+            reconcileSelectionWithHistory()
             pruneBlurPreviewCache()
         }
     }
 
     func redo() {
-        history.redo()
+        if history.redo() {
+            reconcileSelectionWithHistory()
+            pruneBlurPreviewCache()
+        }
+    }
+
+    // MARK: - Selecting, Moving, Resizing & Deleting Existing Annotations
+
+    func hitTestAnnotation(at point: CGPoint) -> AnnotationItem? {
+        AnnotationItem.hitTestTopmost(
+            at: point,
+            in: history.items,
+            excluding: activeTextEdit?.editingItemID
+        )
+    }
+
+    func selectAnnotation(_ id: UUID?) {
+        selectedAnnotationID = id
+        guard let id, let item = history.items.first(where: { $0.id == id }) else {
+            return
+        }
+        syncToolbarStyle(from: item)
+    }
+
+    func beginMoveAnnotation(_ item: AnnotationItem) {
+        selectAnnotation(item.id)
+        manipulateStartItem = item
+        editingAnnotation = item
+        isInteracting = true
+    }
+
+    func updateMoveAnnotation(translation: CGSize) {
+        guard let start = manipulateStartItem else { return }
+        editingAnnotation = start.translated(by: translation, within: displaySize)
+    }
+
+    func finishMoveAnnotation() {
+        isInteracting = false
+        let original = manipulateStartItem
+        let moved = editingAnnotation
+        manipulateStartItem = nil
+        editingAnnotation = nil
+
+        if let original, let moved, moved != original {
+            history.update(moved)
+            pruneBlurPreviewCache()
+        }
+    }
+
+    func beginResizeAnnotation(_ item: AnnotationItem) {
+        selectAnnotation(item.id)
+        manipulateStartItem = item
+        editingAnnotation = item
+        isInteracting = true
+    }
+
+    func updateResizeAnnotation(handle: AnnotationHandle, to point: CGPoint) {
+        guard let start = manipulateStartItem else { return }
+        editingAnnotation = start.resized(handle: handle, to: point, within: displaySize)
+    }
+
+    func finishResizeAnnotation() {
+        isInteracting = false
+        let original = manipulateStartItem
+        let resized = editingAnnotation
+        manipulateStartItem = nil
+        editingAnnotation = nil
+
+        if let original, let resized, resized != original {
+            history.update(resized)
+            pruneBlurPreviewCache()
+        }
+    }
+
+    @discardableResult
+    func deleteSelectedAnnotation() -> Bool {
+        guard let id = selectedAnnotationID else { return false }
+        selectedAnnotationID = nil
+        editingAnnotation = nil
+        manipulateStartItem = nil
+        guard history.remove(id: id) != nil else { return false }
+        pruneBlurPreviewCache()
+        return true
+    }
+
+    @discardableResult
+    func nudgeSelectedAnnotation(dx: CGFloat, dy: CGFloat) -> Bool {
+        guard let current = selectedAnnotation else { return false }
+        let nudged = current.translated(by: CGSize(width: dx, height: dy), within: displaySize)
+        guard nudged != current else { return false }
+        history.update(nudged)
+        pruneBlurPreviewCache()
+        return true
     }
 
     // MARK: - Numbered Steps & Inline Text
 
     func placeStep(at point: CGPoint) {
+        selectedAnnotationID = nil
         let clamped = clamp(point)
         let item = AnnotationItem(
             kind: .step(center: clamped, number: nextStepNumber),
@@ -151,7 +307,9 @@ final class OverlaySession {
         if isEditingText {
             commitTextEdit()
         }
+        selectedAnnotationID = nil
         activeTextEdit = ActiveTextEdit(
+            editingItemID: nil,
             origin: clamp(point),
             text: "",
             color: activeColor,
@@ -159,23 +317,79 @@ final class OverlaySession {
         )
     }
 
+    /// Re-opens an existing `.text` annotation in the inline editor so the user can edit
+    /// its content, color, size, or position without retyping it from scratch.
+    func beginEditingExistingText(_ item: AnnotationItem) {
+        guard case .text(let origin, let content, let fontSize) = item.kind else { return }
+        if isEditingText {
+            commitTextEdit()
+        }
+        selectedAnnotationID = nil
+        syncToolbarStyle(from: item)
+        activeTextEdit = ActiveTextEdit(
+            editingItemID: item.id,
+            origin: origin,
+            text: content,
+            color: item.color,
+            fontSize: fontSize
+        )
+    }
+
+    func beginMoveActiveTextEdit() {
+        textDragStartOrigin = activeTextEdit?.origin
+    }
+
+    func updateMoveActiveTextEdit(translation: CGSize) {
+        guard let start = textDragStartOrigin, activeTextEdit != nil else { return }
+        let next = CGPoint(
+            x: clampValue(start.x + translation.width, min: 12, max: max(12, displaySize.width - 140)),
+            y: clampValue(start.y + translation.height, min: 12, max: max(12, displaySize.height - 48))
+        )
+        activeTextEdit?.origin = next
+    }
+
+    func finishMoveActiveTextEdit() {
+        textDragStartOrigin = nil
+    }
+
     func commitTextEdit() {
         guard let edit = activeTextEdit else { return }
         activeTextEdit = nil
+        textDragStartOrigin = nil
 
         let sanitized = AnnotationKind.sanitizeText(edit.text)
+
+        if let existingID = edit.editingItemID {
+            if sanitized.isEmpty {
+                history.remove(id: existingID)
+                if selectedAnnotationID == existingID {
+                    selectedAnnotationID = nil
+                }
+            } else {
+                let updated = AnnotationItem(
+                    id: existingID,
+                    kind: .text(origin: edit.origin, content: sanitized, fontSize: edit.fontSize),
+                    color: edit.color,
+                    strokeWidth: Self.strokeWidth(forFontSize: edit.fontSize)
+                )
+                history.update(updated)
+            }
+            return
+        }
+
         guard !sanitized.isEmpty else { return }
 
         let item = AnnotationItem(
             kind: .text(origin: edit.origin, content: sanitized, fontSize: edit.fontSize),
             color: edit.color,
-            strokeWidth: activeStrokeWidth
+            strokeWidth: Self.strokeWidth(forFontSize: edit.fontSize)
         )
         history.push(item)
     }
 
     func cancelTextEdit() {
         activeTextEdit = nil
+        textDragStartOrigin = nil
     }
 
     private static func fontSize(for strokeWidth: StrokeWidth) -> CGFloat {
@@ -183,6 +397,44 @@ final class OverlaySession {
         case .thin: return 14
         case .medium: return 18
         case .thick: return 24
+        }
+    }
+
+    private static func strokeWidth(forFontSize fontSize: CGFloat) -> StrokeWidth {
+        if fontSize <= 15 { return .thin }
+        if fontSize >= 22 { return .thick }
+        return .medium
+    }
+
+    private func syncToolbarStyle(from item: AnnotationItem) {
+        isSyncingSelectionStyle = true
+        defer { isSyncingSelectionStyle = false }
+        activeColor = item.color
+        if case .text(_, _, let fontSize) = item.kind {
+            activeStrokeWidth = Self.strokeWidth(forFontSize: fontSize)
+        } else {
+            activeStrokeWidth = item.strokeWidth
+        }
+        if case .blur(_, _, let style) = item.kind {
+            blurStyle = style
+        }
+    }
+
+    private func applyStyleToSelectedAnnotation(_ mutate: (inout AnnotationItem) -> Void) {
+        guard var current = selectedAnnotation else { return }
+        let before = current
+        mutate(&current)
+        guard current != before else { return }
+        history.update(current)
+        pruneBlurPreviewCache()
+    }
+
+    private func reconcileSelectionWithHistory() {
+        guard let id = selectedAnnotationID else { return }
+        if let item = history.items.first(where: { $0.id == id }) {
+            syncToolbarStyle(from: item)
+        } else {
+            selectedAnnotationID = nil
         }
     }
 
@@ -272,7 +524,7 @@ final class OverlaySession {
         isInteracting = false
     }
 
-    // MARK: - Moving Selection (when `.select` tool is active)
+    // MARK: - Moving Selection (when `.select` tool is active on empty space)
 
     func beginMoveSelection() {
         guard let rect = selectionRect else { return }
@@ -298,6 +550,7 @@ final class OverlaySession {
 
     func beginAnnotation(at point: CGPoint) {
         guard activeTool != .select, activeTool != .step, activeTool != .text else { return }
+        selectedAnnotationID = nil
         let start = clamp(point)
         isInteracting = true
 
