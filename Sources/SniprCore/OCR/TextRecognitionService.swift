@@ -1,12 +1,18 @@
 import CoreGraphics
+import CoreML
 import Foundation
 import Vision
 
 /// Performs 100% offline, on-device optical character recognition (OCR) using Apple's
 /// Vision framework with zero disk I/O and zero network access.
 public final class VisionTextRecognitionService: TextRecognizing, Sendable {
+    private let forceCPU: Bool
 
-    public init() {}
+    /// - Parameter forceCPU: Forces CPU compute execution (used automatically in headless CI
+    ///   environments without a virtualized GPU/Neural Engine). Defaults to `false` on user Macs.
+    public init(forceCPU: Bool = ProcessInfo.processInfo.environment["CI"] != nil) {
+        self.forceCPU = forceCPU
+    }
 
     /// Extracts visible text from `image` strictly in-memory using Apple's accurate Vision model.
     /// - Parameter image: Flattened `CGImage` to inspect.
@@ -17,6 +23,15 @@ public final class VisionTextRecognitionService: TextRecognizing, Sendable {
         request.usesLanguageCorrection = true
         request.automaticallyDetectsLanguage = true
         request.recognitionLanguages = ["es-ES", "en-US"]
+
+        if forceCPU {
+            if let cpuDevice = MLComputeDevice.allComputeDevices.first(where: {
+                if case .cpu = $0 { return true }
+                return false
+            }) {
+                request.setComputeDevice(cpuDevice, for: .main)
+            }
+        }
 
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
         do {

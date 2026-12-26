@@ -43,9 +43,10 @@ public final class AnnotationRenderer: AnnotationRendering, @unchecked Sendable 
     private func sharedCIContext() -> CIContext {
         let wrapped: SendableCIContext = ciContextLock.withLock { cached in
             if let cached { return cached }
+            let isHeadlessCI = ProcessInfo.processInfo.environment["CI"] != nil
             let created = SendableCIContext(
                 context: CIContext(options: [
-                    .useSoftwareRenderer: false,
+                    .useSoftwareRenderer: isHeadlessCI,
                     .cacheIntermediates: false
                 ])
             )

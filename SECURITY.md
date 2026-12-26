@@ -2,7 +2,7 @@
 
 Snipr runs entirely offline with no external dependencies. Every system framework linked by the app is declared in `Package.swift`:
 
-`Accelerate`, `AppKit`, `Carbon`, `CoreGraphics`, `CoreImage`, `CoreText`, `ScreenCaptureKit`, `ServiceManagement`, `SwiftUI`, `UniformTypeIdentifiers`, and `Vision`.
+`Accelerate`, `AppKit`, `Carbon`, `CoreGraphics`, `CoreImage`, `CoreML`, `CoreText`, `ScreenCaptureKit`, `ServiceManagement`, `SwiftUI`, `UniformTypeIdentifiers`, and `Vision`.
 
 ## Guarantees
 
