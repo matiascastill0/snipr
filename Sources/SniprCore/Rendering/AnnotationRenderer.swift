@@ -318,13 +318,27 @@ public final class AnnotationRenderer: AnnotationRendering, @unchecked Sendable 
         let fullRect = CGRect(x: 0, y: 0, width: outWidth, height: outHeight)
 
         // 1. Refined architectural linear gradient backdrop.
-        let (topColor, bottomColor, shadowAlpha, rimColor): (CGColor, CGColor, CGFloat, CGColor) = {
+        let (topColor, bottomColor, shadowAlpha, shadowOffsetY, shadowBlur, rimColor):
+            (CGColor, CGColor, CGFloat, CGFloat, CGFloat, CGColor) = {
             switch style {
+            case .compact:
+                // Tight 16pt dark-graphite bezel: blends cleanly into dark messaging apps
+                // (WhatsApp/Slack/Discord) and reads as a crisp Apple frame on light docs.
+                return (
+                    CGColor(srgbRed: 0.125, green: 0.133, blue: 0.153, alpha: 1.0), // #202227
+                    CGColor(srgbRed: 0.078, green: 0.082, blue: 0.094, alpha: 1.0), // #141518
+                    0.36,
+                    -4.0,
+                    10.0,
+                    CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.14)
+                )
             case .graphite:
                 return (
                     CGColor(srgbRed: 0.149, green: 0.153, blue: 0.173, alpha: 1.0), // #26272C
                     CGColor(srgbRed: 0.075, green: 0.078, blue: 0.090, alpha: 1.0), // #131417
                     0.42,
+                    -8.0,
+                    18.0,
                     CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.16)
                 )
             case .pearl:
@@ -332,6 +346,8 @@ public final class AnnotationRenderer: AnnotationRendering, @unchecked Sendable 
                     CGColor(srgbRed: 0.961, green: 0.965, blue: 0.980, alpha: 1.0), // #F5F6FA
                     CGColor(srgbRed: 0.894, green: 0.902, blue: 0.933, alpha: 1.0), // #E4E6EE
                     0.20,
+                    -8.0,
+                    18.0,
                     CGColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: 0.08)
                 )
             case .ocean:
@@ -339,6 +355,8 @@ public final class AnnotationRenderer: AnnotationRendering, @unchecked Sendable 
                     CGColor(srgbRed: 0.125, green: 0.212, blue: 0.341, alpha: 1.0), // #203657
                     CGColor(srgbRed: 0.078, green: 0.118, blue: 0.196, alpha: 1.0), // #141E32
                     0.40,
+                    -8.0,
+                    18.0,
                     CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.18)
                 )
             case .none, .rounded:
@@ -346,6 +364,8 @@ public final class AnnotationRenderer: AnnotationRendering, @unchecked Sendable 
                     CGColor(srgbRed: 0.11, green: 0.11, blue: 0.12, alpha: 1.0),
                     CGColor(srgbRed: 0.06, green: 0.06, blue: 0.07, alpha: 1.0),
                     0.35,
+                    -8.0,
+                    18.0,
                     CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.15)
                 )
             }
@@ -378,8 +398,8 @@ public final class AnnotationRenderer: AnnotationRendering, @unchecked Sendable 
         // 2. Soft macOS elevation drop shadow behind the rounded screenshot.
         cardContext.saveGState()
         cardContext.setShadow(
-            offset: CGSize(width: 0, height: -8.0 * scale),
-            blur: 18.0 * scale,
+            offset: CGSize(width: 0, height: shadowOffsetY * scale),
+            blur: shadowBlur * scale,
             color: CGColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: shadowAlpha)
         )
         cardContext.setFillColor(CGColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: 1.0))

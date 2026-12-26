@@ -311,25 +311,30 @@ public enum ScreenCaptureError: LocalizedError, Sendable {
 
 /// Presentation framing applied to the flattened screenshot on export/copy.
 ///
+/// - `compact`: Default sleek opaque dark-graphite frame (16pt margin, 12pt curved corners,
+///   soft shadow) — zero white corner artifacts in WhatsApp, Teams, Slack, or JPEG apps.
+/// - `graphite` / `pearl` / `ocean`: Wider 28pt architectural presentation cards.
+/// - `rounded`: Clean 12pt macOS curved corners with transparent outer pixels (for PNG-alpha
+///   apps such as Figma, Keynote, and Notion).
 /// - `none`: Classic sharp-corner crop with zero padding.
-/// - `rounded`: Clean 12pt macOS curved corners with transparent outer pixels (PNG/TIFF/HEIC).
-/// - `graphite` / `pearl` / `ocean`: Curved corners + soft macOS drop shadow + architectural backdrop.
 public enum PresentationStyle: String, CaseIterable, Identifiable, Sendable, Codable {
-    case none
-    case rounded
+    case compact
     case graphite
     case pearl
     case ocean
+    case rounded
+    case none
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
-        case .none: return "Clásico"
-        case .rounded: return "Curvo"
+        case .compact: return "Marco"
         case .graphite: return "Grafito"
         case .pearl: return "Claro"
         case .ocean: return "Océano"
+        case .rounded: return "Curvo PNG"
+        case .none: return "Clásico"
         }
     }
 
@@ -347,6 +352,8 @@ public enum PresentationStyle: String, CaseIterable, Identifiable, Sendable, Cod
         switch self {
         case .none, .rounded:
             return 0.0
+        case .compact:
+            return 16.0
         case .graphite, .pearl, .ocean:
             return 28.0
         }
@@ -355,7 +362,7 @@ public enum PresentationStyle: String, CaseIterable, Identifiable, Sendable, Cod
     /// Cycles cleanly through presentation styles when pressing `M`.
     public var nextStyle: PresentationStyle {
         let all = Self.allCases
-        guard let idx = all.firstIndex(of: self) else { return .rounded }
+        guard let idx = all.firstIndex(of: self) else { return .compact }
         return all[(idx + 1) % all.count]
     }
 }
@@ -374,7 +381,7 @@ public struct CapturePreferences: Equatable, Sendable {
         defaultFormat: ExportFormat = .png,
         compressionQuality: Double = 0.9,
         blurStyle: BlurStyle = .solid,
-        presentationStyle: PresentationStyle = .rounded,
+        presentationStyle: PresentationStyle = .compact,
         showCursorInCapture: Bool = false,
         lastSaveDirectoryPath: String? = nil
     ) {
@@ -406,7 +413,7 @@ public struct CapturePreferences: Equatable, Sendable {
         let blur = defaults.string(forKey: Keys.blurStyle)
             .flatMap(BlurStyle.init(rawValue:)) ?? .solid
         let presentation = defaults.string(forKey: Keys.presentationStyle)
-            .flatMap(PresentationStyle.init(rawValue:)) ?? .rounded
+            .flatMap(PresentationStyle.init(rawValue:)) ?? .compact
         let showCursor = defaults.bool(forKey: Keys.showCursor)
         let lastDir = defaults.string(forKey: Keys.lastSaveDirectoryPath)
 

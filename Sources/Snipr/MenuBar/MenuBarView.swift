@@ -11,6 +11,7 @@ struct MenuBarView: View {
     let onQuit: () -> Void
 
     private static let shortcuts: [(keys: String, label: String)] = [
+        ("V", "Mover / Editar"),
         ("R", "Cuadro"),
         ("A", "Flecha"),
         ("P", "Lápiz"),
@@ -18,7 +19,7 @@ struct MenuBarView: View {
         ("N", "Pasos"),
         ("T", "Texto"),
         ("B", "Ocultar"),
-        ("M", "Borde curvo"),
+        ("M", "Marco / Borde"),
         ("O", "OCR"),
         ("⌘C", "Copiar"),
         ("⌘S", "Guardar"),

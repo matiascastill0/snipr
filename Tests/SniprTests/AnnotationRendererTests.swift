@@ -652,6 +652,38 @@ struct AnnotationRendererTests {
         #expect(center == RGBA(r: 20, g: 40, b: 80, a: 255))
     }
 
+    @Test("Compact presentation style adds 16pt opaque graphite frame with zero white-corner artifacts")
+    func compactPresentationAddsOpaqueTightFrameAndPreservesAnnotations() throws {
+        let base = try makeRetinaTestImage()
+        let redBox = AnnotationItem(
+            kind: .rectangle(origin: CGPoint(x: 115, y: 15), end: CGPoint(x: 185, y: 85)),
+            color: .red,
+            strokeWidth: .medium
+        )
+
+        let output = try renderer.render(
+            baseImage: base,
+            displaySize: displaySize,
+            cropRect: CGRect(x: 100, y: 0, width: 100, height: 100), // 200x200px crop
+            annotations: [redBox],
+            presentationStyle: .compact
+        )
+
+        // 16pt padding * 2x scale = 32px per side -> 200 + 64 = 264px.
+        #expect(output.width == 264)
+        #expect(output.height == 264)
+
+        // Outer corners are fully opaque dark graphite (no transparent alpha -> no white JPEG corners).
+        let corner = try pixel(in: output, x: 2, y: 2)
+        #expect(corner.a == 255)
+        #expect(corner.r < 60 && corner.g < 60 && corner.b < 70)
+
+        // Red rectangle border shifted by 32px padding: crop (100, 30) -> compact (132, 62).
+        let borderPixel = try pixel(in: output, x: 132, y: 62)
+        #expect(borderPixel.r > 200)
+        #expect(borderPixel.g < 90)
+    }
+
     @Test("Framed presentation styles add 2x Retina padding, backdrop, and keep annotations flattened inside")
     func framedPresentationAddsPaddingAndPreservesAnnotations() throws {
         let base = try makeRetinaTestImage()
