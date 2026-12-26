@@ -1,10 +1,10 @@
 import AppKit
-import SwiftUI
 
-/// Non-activating frosted-glass confirmation pill displayed briefly after copying or saving.
+/// Pure-AppKit non-activating frosted-glass confirmation pill displayed briefly after
+/// launch, copying, or saving.
 ///
-/// Ignores mouse events so it never interrupts the user's workflow and releases its
-/// panel and SwiftUI view tree as soon as the fade-out animation finishes.
+/// Built with `NSVisualEffectView` + `NSTextField` (zero SwiftUI / AttributeGraph runtime
+/// initialization at boot), keeping idle startup memory footprint minimal.
 @MainActor
 final class ToastHUDWindow {
     private var panel: NSPanel?
@@ -20,17 +20,11 @@ final class ToastHUDWindow {
         dismissTask?.cancel()
         dismissTask = nil
 
-        // Tear down any currently visible toast cleanly before showing the new one.
         teardownPanel()
         self.onFinished = onFinished
 
-        let pillView = ToastPillView(message: message, symbol: symbol)
-        let hostingView = NSHostingView(rootView: pillView)
-        let fittingSize = hostingView.fittingSize
-        let panelSize = NSSize(
-            width: max(fittingSize.width, 160),
-            height: max(fittingSize.height, 42)
-        )
+        let contentView = buildPillView(message: message, symbol: symbol)
+        let panelSize = contentView.frame.size
 
         let targetFrame: CGRect
         if let screenFrame,
@@ -53,14 +47,13 @@ final class ToastHUDWindow {
         hudPanel.level = .statusBar
         hudPanel.isOpaque = false
         hudPanel.backgroundColor = .clear
-        hudPanel.hasShadow = false
+        hudPanel.hasShadow = true
         hudPanel.ignoresMouseEvents = true
         hudPanel.hidesOnDeactivate = false
         hudPanel.isReleasedWhenClosed = false
         hudPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
 
-        hostingView.frame = NSRect(origin: .zero, size: panelSize)
-        hudPanel.contentView = hostingView
+        hudPanel.contentView = contentView
         hudPanel.alphaValue = 0
         hudPanel.orderFrontRegardless()
 
@@ -89,6 +82,57 @@ final class ToastHUDWindow {
         teardownPanel()
     }
 
+    private func buildPillView(message: String, symbol: String) -> NSView {
+        let label = NSTextField(labelWithString: message)
+        label.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        label.textColor = .white
+        label.lineBreakMode = .byTruncatingTail
+        label.sizeToFit()
+
+        let iconConfig = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
+        let iconImage = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(iconConfig)
+        let imageView = NSImageView()
+        imageView.image = iconImage
+        imageView.contentTintColor = NSColor(srgbRed: 0.20, green: 0.84, blue: 0.44, alpha: 1.0)
+        imageView.frame = NSRect(x: 0, y: 0, width: 16, height: 16)
+
+        let horizontalPad: CGFloat = 16
+        let verticalPad: CGFloat = 10
+        let spacing: CGFloat = 8
+        let pillWidth = max(160, horizontalPad * 2 + 16 + spacing + ceil(label.frame.width))
+        let pillHeight = max(38, verticalPad * 2 + ceil(label.frame.height))
+
+        let pill = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: pillWidth, height: pillHeight))
+        pill.material = .hudWindow
+        pill.blendingMode = .behindWindow
+        pill.state = .active
+        pill.appearance = NSAppearance(named: .darkAqua)
+        pill.wantsLayer = true
+        pill.layer?.cornerRadius = pillHeight * 0.5
+        pill.layer?.masksToBounds = true
+        pill.layer?.borderWidth = 1.0
+        pill.layer?.borderColor = NSColor.white.withAlphaComponent(0.20).cgColor
+
+        let contentStartX = round((pillWidth - (16 + spacing + label.frame.width)) * 0.5)
+        imageView.frame = NSRect(
+            x: contentStartX,
+            y: round((pillHeight - 16) * 0.5),
+            width: 16,
+            height: 16
+        )
+        label.frame = NSRect(
+            x: contentStartX + 16 + spacing,
+            y: round((pillHeight - label.frame.height) * 0.5),
+            width: ceil(label.frame.width),
+            height: ceil(label.frame.height)
+        )
+
+        pill.addSubview(imageView)
+        pill.addSubview(label)
+        return pill
+    }
+
     private func fadeOutAndDismiss() {
         guard let currentPanel = panel else { return }
 
@@ -112,40 +156,5 @@ final class ToastHUDWindow {
         let callback = onFinished
         onFinished = nil
         callback?()
-    }
-}
-
-private struct ToastPillView: View {
-    let message: String
-    let symbol: String
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Color(red: 0.20, green: 0.84, blue: 0.44))
-
-            Text(message)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background {
-            Capsule(style: .continuous)
-                .fill(.ultraThinMaterial)
-                .overlay {
-                    Capsule(style: .continuous)
-                        .fill(Color.black.opacity(0.32))
-                }
-                .overlay {
-                    Capsule(style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
-                }
-        }
-        .shadow(color: .black.opacity(0.28), radius: 14, x: 0, y: 6)
-        .padding(10) // Room for soft drop shadow inside borderless panel
-        .environment(\.colorScheme, .dark)
     }
 }

@@ -21,6 +21,7 @@ let package = Package(
             name: "SniprCore",
             path: "Sources/SniprCore",
             linkerSettings: [
+                .linkedFramework("Accelerate"),
                 .linkedFramework("AppKit"),
                 .linkedFramework("Carbon"),
                 .linkedFramework("CoreGraphics"),
@@ -37,6 +38,7 @@ let package = Package(
             dependencies: ["SniprCore"],
             path: "Sources/Snipr",
             linkerSettings: [
+                .linkedFramework("Accelerate"),
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI")
             ]

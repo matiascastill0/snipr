@@ -325,7 +325,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             guard let self else { return }
 
             do {
-                let payloads = try await Task.detached(priority: .userInitiated) {
+                let pngData = try await Task.detached(priority: .userInitiated) {
                     defer { renderer.releaseCachedResources() }
                     let flattened = try renderer.render(
                         baseImage: captured.image,
@@ -334,10 +334,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                         annotations: annotations,
                         presentationStyle: presentationStyle
                     )
-                    return exporter.prepareClipboardPayloads(flattened, scaleFactor: scaleFactor)
+                    return exporter.prepareClipboardPNG(flattened, scaleFactor: scaleFactor)
                 }.value
 
-                let copied = exporter.writeClipboardPayloads(png: payloads.png, tiff: payloads.tiff)
+                let copied = exporter.writeClipboardPNG(pngData, scaleFactor: scaleFactor)
 
                 if copied {
                     self.state.lastStatusMessage = "Copiado al portapapeles"

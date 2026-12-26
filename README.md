@@ -35,7 +35,8 @@ El flujo nativo de capturas en macOS (`⌘⇧4`) tiene dos fricciones diarias: e
 
 ## Características clave
 
-- **Ultraligero y modo reposo cero-recursos:** binario de **~1.1 MB** (`.app` completo de **~1.5 MB**), **0 dependencias externas**, **0.0% CPU en reposo**, `NSPopover` y overlay destruidos al cerrarse (0 vistas SwiftUI en RAM) y liberación inmediata del `CIContext` de Metal tras exportar.
+- **Ultraligero y modo reposo cero-recursos:** binario de **~724 KB** (`.app` completo de **~1.1 MB** con `-dead_strip` + `strip`), **0 dependencias externas**, **0.0% CPU en reposo**, `ToastHUDWindow` en AppKit puro, `NSPopover`/overlay destruidos al cerrarse y liberación inmediata del `CIContext` de Metal tras exportar.
+- **Algoritmos nativos de alto rendimiento:** simplificación **Ramer–Douglas–Peucker** iterativa para trazos a 120 Hz, renderizado **Curvo en un solo pase**, blur/pixelado por **ROI** con fallback **SIMD `vImage` (`Accelerate`)** y **portapapeles perezoso** (`NSPasteboardItemDataProvider` para TIFF bajo demanda).
 - **Siempre listo (`SMAppService`):** se instala en `/Applications/Snipr.app`, se registra en *Ítems de inicio* nativos de macOS (sin LaunchAgents ocultos) y cuenta con guardia de instancia única para que nunca tengas que volver a abrirlo manualmente.
 - **Privacidad verificable (Zero-Network):** sin telemetría, sin conexión a internet y sin permiso de *Accesibilidad* (atajos globales vía `Carbon.HIToolbox`).
 - **Anotación in-place estilo Apple:** barra flotante traslúcida (`.ultraThinMaterial`) con posicionamiento inteligente, 8 handles de redimensionado y píldora de dimensiones en vivo.

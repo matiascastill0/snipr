@@ -16,9 +16,9 @@ RESOURCES_DIR="${CONTENTS_DIR}/Resources"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "${TMP_DIR}"' EXIT INT TERM
 
-echo "==> Building ${APP_NAME} (release)..."
+echo "==> Building ${APP_NAME} (release + dead_strip)..."
 cd "${ROOT_DIR}"
-swift build -c release
+swift build -c release -Xlinker -dead_strip
 
 BINARY_PATH="${ROOT_DIR}/.build/release/${APP_NAME}"
 if [[ ! -f "${BINARY_PATH}" ]]; then
@@ -32,6 +32,7 @@ mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 
 cp "${BINARY_PATH}" "${MACOS_DIR}/${APP_NAME}"
 chmod +x "${MACOS_DIR}/${APP_NAME}"
+strip -u -r "${MACOS_DIR}/${APP_NAME}"
 printf "APPL????" > "${CONTENTS_DIR}/PkgInfo"
 
 echo "==> Writing Contents/Info.plist..."
