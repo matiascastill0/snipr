@@ -1,38 +1,37 @@
-# Contributing to Snipr
+# Contributing
 
-Thank you for your interest in contributing to **Snipr**! Whether you are fixing a bug, improving macOS ergonomics, or proposing a new annotation tool, contributions are very welcome.
+## Requirements
 
-## Prerequisites
+- macOS 15.0+
+- Swift 6.0+ (Xcode Command Line Tools: `xcode-select --install`)
 
-- **macOS 15.0+** (Apple Silicon or Intel)
-- **Swift 6.0+** via Xcode Command Line Tools (`xcode-select --install`) — full Xcode is **not** required.
+Full Xcode is not required.
 
-## Development Workflow
+## Local workflow
 
 ```bash
-# 1. Clone the repository
 git clone https://github.com/matiascastill0/snipr.git
 cd snipr
 
-# 2. Run the Swift Testing unit suite
+# Run all Swift Testing suites
 swift test --disable-xctest --enable-swift-testing
 
-# 3. Build and package a signed local Snipr.app
+# Build and verify release bundle (dist/Snipr.app)
 ./scripts/bundle.sh
-
-# 4. Launch and test manually
-open dist/Snipr.app
 ```
 
-## Coding Standards
+## Project invariants
 
-- **Strict Swift 6 Concurrency:** Zero warnings under Swift 6 language mode (`@MainActor` for UI/AppKit/Carbon, `Sendable` value models).
-- **Zero External Dependencies:** Keep Snipr lightweight and self-contained using Apple system frameworks only.
-- **Test Pure Logic in `SniprCore`:** Any new rendering, geometry, export, or history behavior should live in `Sources/SniprCore` and include Swift Testing coverage in `Tests/SniprTests`.
-- **Memory Discipline:** Never retain `CGImage` / `CapturedDisplay` instances after the capture overlay closes.
+Keep these constraints intact in every pull request:
 
-## Commit & Pull Request Guidelines
+1. **Zero external dependencies and zero networking.** Stick to Apple system frameworks declared in `Package.swift`.
+2. **Zero Swift 6 concurrency warnings.** Keep UI, AppKit, and Carbon isolated to `@MainActor` and value models `Sendable`.
+3. **Pure logic belongs in `SniprCore`.** New rendering, geometry, OCR, or export logic must live in `Sources/SniprCore` with unit tests in `Tests/SniprTests`.
+4. **Fail-closed redaction and strict memory cleanup.** Never silently skip redaction errors, and never retain full-display `CGImage` references or GPU contexts once the overlay dismisses.
+5. **Preserve bundle discipline.** Avoid eager SwiftUI initialization at boot and avoid adding large static assets.
 
-- Follow Conventional Commits (`feat:`, `fix:`, `perf:`, `docs:`, `test:`, `refactor:`).
-- Keep PRs focused on a single concern and include test verification output.
-- Verify both `swift test --disable-xctest --enable-swift-testing` and `./scripts/bundle.sh` pass cleanly before opening a PR.
+## Commits & PRs
+
+- Use Conventional Commits (`feat:`, `fix:`, `perf:`, `docs:`, `test:`, `refactor:`, `chore:`).
+- Keep changes scoped to one problem or feature.
+- Confirm both `swift test --disable-xctest --enable-swift-testing` and `./scripts/bundle.sh` pass cleanly before opening a PR.

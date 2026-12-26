@@ -1,36 +1,40 @@
 # Security & Privacy Policy
 
-**Snipr** is designed from first principles to be **100% local, transparent, and auditable**.
+Snipr runs entirely offline with no external dependencies. Every system framework linked by the app is declared in `Package.swift`:
 
-## Core Security Guarantees
+`Accelerate`, `AppKit`, `Carbon`, `CoreGraphics`, `CoreImage`, `CoreText`, `ScreenCaptureKit`, `ServiceManagement`, `SwiftUI`, `UniformTypeIdentifiers`, and `Vision`.
 
-- **Zero Network Access:** Snipr contains no networking code (`URLSession`, `NWConnection`, sockets, telemetry, crash reporters, or auto-updaters). Your screenshots never leave your Mac.
-- **Zero Third-Party Dependencies:** Built exclusively with Apple system frameworks (`ScreenCaptureKit`, `CoreGraphics`, `CoreImage`, `ImageIO`, `Carbon`, `AppKit`, `SwiftUI`). Every line of code is inspectable directly in `Sources/`.
-- **Minimal macOS Permissions:**
-  - **Screen Recording (Required):** Used solely on demand when you trigger a capture (`⌘⇧2` or Menu Bar button) via `ScreenCaptureKit`.
-  - **Accessibility (NOT Required):** Global shortcuts use `Carbon.HIToolbox` (`RegisterEventHotKey`), avoiding invasive keystroke-monitoring permissions.
-- **Fail-Closed Redaction & OCR Protection:**
-  - **Solid Blackout (`Sólido` — Default):** Replaces every pixel in the selected rectangle with an opaque solid fill (non-antialiased integral pixel bounds) — **information-theoretically irreversible**. Always use **Solid** for passwords, API keys, tokens, and regulated PII.
-  - **Pixelate / Gaussian Blur (`Pixelado` / `Desenfoque`):** Flattened directly into the exported raster buffer (never stored as a removable layer) for casual visual obfuscation, though academic reconstruction attacks (such as *Depix* or deconvolution) can target blurred/pixelated text.
-  - **Fail-Closed:** If a redaction filter ever fails to render, Snipr aborts with `RenderError.redactionFailed` instead of silently exporting unredacted pixels.
-  - **Redaction-Aware Offline OCR:** On-device `Vision` OCR runs strictly in memory (zero temp files, zero network) and applies all active redaction annotations *before* text extraction so censored secrets can never leak to the clipboard.
-- **Filesystem, Input & Focus Hardening:**
-  - **TOCTOU-Safe Quick Save (`⇧⌘S`):** Validates absolute canonical paths against ancestor symlinks and writes via POSIX `open(O_DIRECTORY | O_NOFOLLOW)` + `openat(O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)` — immune to symlink swaps and silent file overwrites.
-  - **Unicode & Layout DoS Protection:** Inline text strips C0/C1 controls, Bidi spoofing overrides, and line separators while enforcing strict scalar (`480`) and grapheme (`240`) caps.
-  - **Focus-Loss Dismissal:** The `.screenSaver`-level capture overlay automatically dismisses on `NSApplication.didResignActiveNotification`, preventing blind keystrokes into background apps.
-- **Memory & Hardened Runtime Hygiene:**
-  - Full-display `CGImage` buffers, SwiftUI popover views, and Metal `CIContext` resources are explicitly released when returning to idle.
-  - Release bundles built via `scripts/bundle.sh` enable macOS **Hardened Runtime** (`--options runtime`) and strict signature verification (`codesign --verify --deep --strict`), and GitHub Actions CI pins third-party actions to immutable commit SHAs with `persist-credentials: false`.
+## Guarantees
 
-## Supported Versions
+### Network & telemetry
+- No networking APIs (`URLSession`, `Network`, `CFNetwork`, sockets), analytics, crash reporters, or auto-updaters exist anywhere in the repository.
+- The only URL opened by the app is the local macOS Settings deep link (`x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture`) when Screen Recording access is missing.
+
+### Permissions
+- **Screen Recording (required):** Used only when you trigger a capture.
+- **Accessibility (not required):** Global hotkeys use `Carbon.HIToolbox` (`RegisterEventHotKey`), not `CGEventTap`.
+- **Login Items (optional):** Launch at Login uses `ServiceManagement.SMAppService.mainApp` with no hidden LaunchAgents or helper binaries.
+
+### Redaction & OCR
+- **Solid (`Sólido`, default):** Fills integral pixel bounds with an opaque matte color (`setShouldAntialias(false)`). This permanently destroys underlying pixel data and is the only mode recommended for passwords, API keys, tokens, and regulated PII.
+- **Pixelate & Gaussian Blur:** Flattened into the raster output rather than stored as removable layers, intended for casual visual obfuscation. Do not rely on pixelation or Gaussian blur for secrets, as reconstruction techniques (e.g., Depix or deconvolution) can recover obscured text.
+- **Fail-closed rendering:** If a redaction filter fails to execute, `AnnotationRenderer` throws `RenderError.redactionFailed` instead of silently exporting unredacted pixels.
+- **Redaction-aware OCR:** `VisionTextRecognitionService` runs strictly in memory on the cropped image *after* all active redactions have been rendered, so censored secrets cannot be extracted to the clipboard. Note that clipboard contents copied to `NSPasteboard.general` may still sync via Apple Universal Clipboard if Handoff is enabled on your Mac.
+
+### Filesystem, input, and overlay hardening
+- **Quick Save (`⇧⌘S`):** Rejects relative paths, `..` traversal, NUL bytes, and symlinks on any ancestor or final path component. Writes use POSIX `open(O_RDONLY | O_DIRECTORY | O_NOFOLLOW)` followed by `openat(O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)` to prevent TOCTOU races, symlink swaps, and accidental overwrites.
+- **Installer (`scripts/install.sh`):** Rejects symlinked install destinations, stages into a `0700` temp directory on the same volume, and swaps `/Applications/Snipr.app` atomically.
+- **Text sanitization:** Strips C0/C1 controls, Unicode Bidi overrides/isolates (`U+202A`–`U+202E`, `U+2066`–`U+2069`, `U+200E`, `U+200F`, `U+061C`), and line/paragraph separators while capping input at 480 Unicode scalars / 240 grapheme clusters to prevent layout DoS.
+- **Focus-loss dismissal:** The `.screenSaver`-level capture overlay dismisses on `NSApplication.didResignActiveNotification` so keystrokes cannot be typed blindly into background windows.
+- **Code signing & CI:** `scripts/bundle.sh` enables Hardened Runtime (`--options runtime`) and verifies with `codesign --verify --deep --strict`. GitHub Actions runs with `permissions: contents: read`, `persist-credentials: false`, `timeout-minutes: 20`, and SHA-pinned actions.
+
+## Supported versions
 
 | Version | Supported |
 | :--- | :---: |
+| `1.2.x` | Yes |
 | `1.1.x` | Yes |
-| `1.0.x` | Yes |
 
-## Reporting a Vulnerability
+## Reporting a vulnerability
 
-If you discover a security or privacy issue in Snipr, please **do not** open a public issue with exploit details.
-
-Instead, report it confidentially via **GitHub Private Vulnerability Reporting** under the **Security → Advisories** tab of this repository. You can expect an acknowledgment within 48 hours and a coordinated fix before public disclosure.
+Please do not disclose security issues in public issues or pull requests. Use **GitHub Private Vulnerability Reporting** under the **Security → Advisories** tab of this repository. Reports are acknowledged within 48 hours and patched before public disclosure.
