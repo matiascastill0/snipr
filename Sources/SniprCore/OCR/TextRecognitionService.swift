@@ -25,11 +25,15 @@ public final class VisionTextRecognitionService: TextRecognizing, Sendable {
         request.recognitionLanguages = ["es-ES", "en-US"]
 
         if forceCPU {
-            if let cpuDevice = MLComputeDevice.allComputeDevices.first(where: {
-                if case .cpu = $0 { return true }
-                return false
-            }) {
-                request.setComputeDevice(cpuDevice, for: .main)
+            if let stageMap = try? request.supportedComputeStageDevices {
+                for (stage, devices) in stageMap {
+                    if let cpuDevice = devices.first(where: {
+                        if case .cpu = $0 { return true }
+                        return false
+                    }) {
+                        request.setComputeDevice(cpuDevice, for: stage)
+                    }
+                }
             }
         }
 
