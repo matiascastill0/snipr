@@ -1,43 +1,32 @@
 import AppKit
 import Foundation
+import SniprCore
 
 /// Pure SwiftPM-compatible macOS entry point for Snipr.
 ///
-/// Using an explicit `@main` enum avoids SwiftUI `App`/`Scene` lifecycle edge cases
-/// when launching as a standalone accessory menu bar app outside Xcode.
+/// Uses a kernel-atomic POSIX `flock` (`SingleInstanceLock`) so System Settings'
+/// "Quit & Reopen" and rapid relaunches never race against a terminating predecessor.
 @main
 enum SniprMain {
     static let reopenNotificationName = Notification.Name("com.matiascastill0.snipr.reopen")
 
     @MainActor
     static func main() {
-        // Single-instance guard: if Snipr is already running in the menu bar, signal it to
-        // open its Menu Bar popover so clicking Snipr in Finder/Spotlight always gives feedback.
         let isRelaunch = CommandLine.arguments.contains("--relaunch")
-        if let bundleID = Bundle.main.bundleIdentifier, !bundleID.isEmpty {
-            let currentPID = ProcessInfo.processInfo.processIdentifier
-            if isRelaunch {
-                // Wait briefly for the terminating predecessor to exit cleanly.
-                for _ in 0..<25 {
-                    let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-                        .filter { $0.processIdentifier != currentPID }
-                    if others.isEmpty { break }
-                    Thread.sleep(forTimeInterval: 0.05)
-                }
-            } else {
-                let existingInstances = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-                    .filter { $0.processIdentifier != currentPID }
-                if !existingInstances.isEmpty {
-                    DistributedNotificationCenter.default().postNotificationName(
-                        reopenNotificationName,
-                        object: nil,
-                        userInfo: nil,
-                        deliverImmediately: true
-                    )
-                    return
-                }
-            }
+        let instanceLock = SingleInstanceLock()
+        let retryWindow: TimeInterval = isRelaunch ? 2.5 : 0.6
+
+        if !instanceLock.tryAcquire(retryTimeout: retryWindow) {
+            // Another live instance holds the kernel lock: signal it to open its Menu Bar popover.
+            DistributedNotificationCenter.default().postNotificationName(
+                reopenNotificationName,
+                object: nil,
+                userInfo: nil,
+                deliverImmediately: true
+            )
+            return
         }
+        defer { instanceLock.release() }
 
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)

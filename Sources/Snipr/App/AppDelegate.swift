@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SniprCore
 import SwiftUI
 
@@ -12,6 +13,7 @@ import SwiftUI
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private static let initialAutoLaunchFlagKey = "Snipr.didConfigureInitialLaunchAtLogin"
+    private static let logger = Logger(subsystem: "com.matiascastill0.snipr", category: "lifecycle")
 
     let state = SniprState()
 
@@ -28,6 +30,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var overlayController: CaptureOverlayController?
     private var toastHUD: ToastHUDWindow?
     private var reopenObserver: NSObjectProtocol?
+    private var sleepObserver: NSObjectProtocol?
+    private var wakeObserver: NSObjectProtocol?
+    private var screenParamsObserver: NSObjectProtocol?
     private var isPresentingSavePanel = false
     private var isRecordingHotkey = false
 
@@ -41,6 +46,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         setupStatusItem()
         registerGlobalHotkey()
         installReopenObserver()
+        installSystemLifecycleObservers()
+        Self.logger.info("Snipr launched cleanly")
 
         // Brief tactile confirmation on launch so users know Snipr is live in the Menu Bar.
         showToast(
@@ -60,6 +67,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             DistributedNotificationCenter.default().removeObserver(observer)
             reopenObserver = nil
         }
+        if let observer = sleepObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            sleepObserver = nil
+        }
+        if let observer = wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            wakeObserver = nil
+        }
+        if let observer = screenParamsObserver {
+            NotificationCenter.default.removeObserver(observer)
+            screenParamsObserver = nil
+        }
         teardownOverlay()
         teardownPopover()
         toastHUD?.hideImmediately()
@@ -76,6 +95,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.showPopover()
+            }
+        }
+    }
+
+    /// Keeps Snipr resilient across laptop lid sleep/wake and external monitor hot-plugging:
+    /// - Dismisses any open overlay on sleep or display topology changes so a stale `.screenSaver`
+    ///   window can never linger misaligned across monitors.
+    /// - Re-verifies the global Carbon hotkey on wake from sleep.
+    private func installSystemLifecycleObservers() {
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+
+        sleepObserver = workspaceCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                Self.logger.info("System sleeping; releasing transient overlay and GPU caches")
+                self.teardownOverlay()
+                self.closePopover()
+                self.renderer.releaseCachedResources()
+            }
+        }
+
+        wakeObserver = workspaceCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, !self.isRecordingHotkey else { return }
+                Self.logger.info("System woke; refreshing global capture hotkey")
+                self.registerGlobalHotkey()
+            }
+        }
+
+        screenParamsObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.overlayController?.isPresented == true else { return }
+                Self.logger.info("Display parameters changed during capture; dismissing stale overlay")
+                self.teardownOverlay()
             }
         }
     }
@@ -141,6 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         statusItem?.button?.toolTip = "Snipr · Captura de pantalla (\(hotkey.badgeString))"
         if !registered {
+            Self.logger.warning("Global hotkey registration failed")
             state.lastStatusMessage = "Atajo \(hotkey.badgeString) en uso por otra app"
         }
     }
@@ -350,10 +416,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     }
                 )
             } catch ScreenCaptureError.permissionDenied {
+                Self.logger.notice("Screen recording permission missing")
                 self.state.hasScreenPermission = false
                 self.captureService.requestScreenRecordingPermission()
                 self.presentPermissionAlert()
             } catch {
+                Self.logger.error("Capture failed: \(error.localizedDescription, privacy: .public)")
                 self.state.lastStatusMessage = error.localizedDescription
                 self.presentErrorAlert(
                     title: "No se pudo capturar la pantalla",

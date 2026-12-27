@@ -328,8 +328,20 @@ for ostype, filename in mapping:
 out_icns.write_bytes(struct.pack(">4sI", b"icns", 8 + len(chunks)) + chunks)
 PY
 
-echo "==> Ad-hoc codesigning ${APP_NAME}.app (Hardened Runtime)..."
-codesign --force --options runtime --sign - "${APP_BUNDLE}"
+SIGN_IDENTITY="${SNIPR_SIGN_IDENTITY:--}"
+if [[ "${SIGN_IDENTITY}" == "-" ]]; then
+    echo "==> Ad-hoc codesigning ${APP_NAME}.app (Hardened Runtime)..."
+    codesign --force --options runtime --sign - "${APP_BUNDLE}"
+    SIGN_LABEL="Ad-hoc (verified)"
+elif [[ "${SIGN_IDENTITY}" == "Developer ID Application:"* ]]; then
+    echo "==> Codesigning ${APP_NAME}.app with Developer ID '${SIGN_IDENTITY}' (Hardened Runtime + Timestamp)..."
+    codesign --force --options runtime --timestamp --sign "${SIGN_IDENTITY}" "${APP_BUNDLE}"
+    SIGN_LABEL="${SIGN_IDENTITY} (verified)"
+else
+    echo "==> Codesigning ${APP_NAME}.app with local identity '${SIGN_IDENTITY}' (Hardened Runtime)..."
+    codesign --force --options runtime --timestamp=none --sign "${SIGN_IDENTITY}" "${APP_BUNDLE}"
+    SIGN_LABEL="${SIGN_IDENTITY} (verified)"
+fi
 
 echo "==> Verifying signature..."
 codesign --verify --deep --strict --verbose=2 "${APP_BUNDLE}"
@@ -347,5 +359,5 @@ echo "  Archs       : ${ARCH_INFO}"
 echo "  Bundle Path : ${APP_BUNDLE}"
 echo "  Binary Size : ${BINARY_SIZE}"
 echo "  Bundle Size : ${BUNDLE_SIZE}"
-echo "  Signed      : Ad-hoc (verified)"
+echo "  Signed      : ${SIGN_LABEL}"
 echo "=========================================="

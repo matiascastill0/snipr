@@ -37,7 +37,7 @@ Measured on Apple Silicon (`arm64`, macOS 15+ SDK, Swift 6.0.3):
 | External dependencies | **0** (Apple system frameworks only) |
 | Idle CPU | **0.0%** (passive Carbon hotkey + `NSStatusItem`, zero timers) |
 | Network permissions / calls | **None** |
-| Unit tests (`swift test`) | **64 tests** across 9 suites passing in ~0.8 s |
+| Unit tests (`swift test`) | **68 tests** across 10 suites passing in ~0.8 s |
 
 ## Features
 

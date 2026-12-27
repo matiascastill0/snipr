@@ -19,7 +19,34 @@ public final class ScreenCaptureKitService: ScreenCapturing, Sendable {
     }
 
     /// Captures a frozen, Retina-resolution snapshot of the display currently containing the cursor.
+    ///
+    /// Retries once after a brief 120ms backoff on transient `ScreenCaptureKit` errors (such as
+    /// waking from sleep or switching full-screen spaces), while failing fast on `.permissionDenied`
+    /// and `.noActiveDisplay`.
     public func captureActiveDisplay(showsCursor: Bool = false) async throws -> CapturedDisplay {
+        try await Self.withTransientCaptureRetry {
+            try await self.performSingleCapture(showsCursor: showsCursor)
+        }
+    }
+
+    /// Executes `operation` and retries once after `delay` only for transient `.captureFailed`
+    /// errors. Non-retryable errors (`.permissionDenied`, `.noActiveDisplay`) fail immediately.
+    public static func withTransientCaptureRetry<T: Sendable>(
+        delay: Duration = .milliseconds(120),
+        operation: () async throws -> T
+    ) async throws -> T {
+        do {
+            return try await operation()
+        } catch let error as ScreenCaptureError {
+            guard case .captureFailed = error else {
+                throw error
+            }
+            try? await Task.sleep(for: delay)
+            return try await operation()
+        }
+    }
+
+    private func performSingleCapture(showsCursor: Bool) async throws -> CapturedDisplay {
         let activeScreen = try await resolveActiveScreen()
 
         let shareableContent: SCShareableContent
@@ -58,6 +85,10 @@ public final class ScreenCaptureKitService: ScreenCapturing, Sendable {
                 height: matchedDisplay.frame.height
             )
             requestedScaleFactor = 1.0
+        }
+
+        guard resolvedFrame.width >= 1, resolvedFrame.height >= 1 else {
+            throw ScreenCaptureError.noActiveDisplay
         }
 
         let excludedApplications = ownRunningApplications(in: shareableContent.applications)

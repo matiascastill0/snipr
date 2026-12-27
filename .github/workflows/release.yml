@@ -23,7 +23,7 @@ jobs:
       - name: Run Swift Testing suite
         run: |
           swift build --build-tests
-          for suite in AnnotationHistory AnnotationGeometry CaptureHotkey Portability SecurityAudit StrokeSimplifier ImageExporter AnnotationRenderer VisionTextRecognitionService; do
+          for suite in AnnotationHistory AnnotationGeometry CaptureHotkey Portability Robustness SecurityAudit StrokeSimplifier ImageExporter AnnotationRenderer VisionTextRecognitionService; do
             echo "==> Running suite: ${suite}"
             perl -e 'alarm 90; exec @ARGV' swift test --skip-build --disable-xctest --enable-swift-testing --filter "${suite}"
           done
