@@ -1,3 +1,4 @@
+import AppKit
 import SniprCore
 import SwiftUI
 
@@ -8,7 +9,19 @@ struct MenuBarView: View {
     let onOpenPermissions: () -> Void
     let onToggleLaunchAtLogin: (Bool) -> Void
     let onOpenLoginItems: () -> Void
+    let onSetHotkeyRecording: (Bool) -> Void
+    let onUpdateHotkey: (CaptureHotkey) -> Bool
+    let onCheckForUpdates: () -> Void
     let onQuit: () -> Void
+
+    @State private var isRecordingHotkey = false
+    @State private var hotkeyError: String?
+    @State private var keyMonitor: Any?
+
+    private static let appVersionLabel: String = {
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2"
+        return "v\(short)"
+    }()
 
     private static let shortcuts: [(keys: String, label: String)] = [
         ("V", "Mover / Editar"),
@@ -47,7 +60,10 @@ struct MenuBarView: View {
             footerSection
         }
         .padding(14)
-        .frame(width: 288)
+        .frame(width: 294)
+        .onDisappear {
+            stopHotkeyRecording(restoreActive: true)
+        }
     }
 
     // MARK: - Header
@@ -61,7 +77,7 @@ struct MenuBarView: View {
             Text("Snipr")
                 .font(.system(size: 15, weight: .semibold))
 
-            Text("v1.1")
+            Text(Self.appVersionLabel)
                 .font(.system(size: 10.5, weight: .medium, design: .rounded))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 6)
@@ -72,6 +88,24 @@ struct MenuBarView: View {
                 }
 
             Spacer()
+
+            Button(action: onCheckForUpdates) {
+                HStack(spacing: 3) {
+                    Image(systemName: "arrow.down.circle")
+                        .font(.system(size: 10.5, weight: .medium))
+                    Text("Updates")
+                        .font(.system(size: 10.5, weight: .medium))
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background {
+                    Capsule(style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                }
+            }
+            .buttonStyle(.plain)
+            .help("Ver últimas versiones en GitHub Releases (sin conexión en segundo plano)")
         }
     }
 
@@ -88,7 +122,7 @@ struct MenuBarView: View {
 
                 Spacer()
 
-                Text("⌘⇧2")
+                Text(state.preferences.captureHotkey.badgeString)
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2.5)
@@ -106,7 +140,7 @@ struct MenuBarView: View {
             }
         }
         .buttonStyle(.plain)
-        .disabled(state.isCapturing)
+        .disabled(state.isCapturing || isRecordingHotkey)
     }
 
     // MARK: - Screen Recording Permission Banner
@@ -164,6 +198,72 @@ struct MenuBarView: View {
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .tracking(0.6)
+
+            // Customizable Global Capture Shortcut
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text("Atajo de captura")
+                        .font(.system(size: 12, weight: .medium))
+
+                    Spacer()
+
+                    if state.preferences.captureHotkey != .defaultCapture && !isRecordingHotkey {
+                        Button {
+                            hotkeyError = nil
+                            _ = onUpdateHotkey(.defaultCapture)
+                        } label: {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 20, height: 20)
+                                .background {
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .fill(Color.primary.opacity(0.06))
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .help("Restablecer a \(CaptureHotkey.defaultCapture.badgeString)")
+                    }
+
+                    Button {
+                        if isRecordingHotkey {
+                            stopHotkeyRecording(restoreActive: true)
+                        } else {
+                            startHotkeyRecording()
+                        }
+                    } label: {
+                        Text(isRecordingHotkey ? "Pulsa atajo…" : state.preferences.captureHotkey.badgeString)
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(isRecordingHotkey ? Color.accentColor : Color.primary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(
+                                        isRecordingHotkey
+                                            ? Color.accentColor.opacity(0.14)
+                                            : Color.primary.opacity(0.08)
+                                    )
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .strokeBorder(
+                                                isRecordingHotkey ? Color.accentColor : Color.primary.opacity(0.12),
+                                                lineWidth: isRecordingHotkey ? 1.2 : 0.75
+                                            )
+                                    }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .help("Haz clic y presiona tu combinación preferida (Esc para cancelar)")
+                }
+
+                if let hotkeyError {
+                    Text(hotkeyError)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
 
             VStack(alignment: .leading, spacing: 5) {
                 Text("Formato predeterminado")
@@ -268,6 +368,48 @@ struct MenuBarView: View {
                 }
         }
         .animation(.easeInOut(duration: 0.18), value: state.preferences.defaultFormat)
+    }
+
+    // MARK: - Shortcut Recording
+
+    private func startHotkeyRecording() {
+        stopHotkeyRecording(restoreActive: false)
+        hotkeyError = nil
+        isRecordingHotkey = true
+        onSetHotkeyRecording(true)
+
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // Escape cancels cleanly and restores the previous shortcut.
+            if event.keyCode == 53 {
+                stopHotkeyRecording(restoreActive: true)
+                return nil
+            }
+
+            if let captured = CaptureHotkey(event: event) {
+                stopHotkeyRecording(restoreActive: false)
+                let applied = onUpdateHotkey(captured)
+                if !applied {
+                    hotkeyError = "\(captured.badgeString) ya está en uso por otra app."
+                }
+                return nil
+            }
+
+            hotkeyError = "Usa ⌘, ⌥ o ⌃ junto a una tecla (o F1–F12)."
+            return nil
+        }
+    }
+
+    private func stopHotkeyRecording(restoreActive: Bool) {
+        if let monitor = keyMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyMonitor = nil
+        }
+        if isRecordingHotkey {
+            isRecordingHotkey = false
+            if restoreActive {
+                onSetHotkeyRecording(false)
+            }
+        }
     }
 
     // MARK: - Compact Keyboard Shortcuts Cheat-Sheet

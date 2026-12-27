@@ -73,9 +73,19 @@ public final class GlobalHotkeyManager {
     /// - Returns: `true` if the hotkey was successfully registered with macOS.
     @discardableResult
     public func registerDefaultCaptureHotkey(handler: @escaping @MainActor () -> Void) -> Bool {
-        registerHotkey(
-            keyCode: UInt32(kVK_ANSI_2),
-            modifiers: UInt32(cmdKey | shiftKey),
+        register(hotkey: .defaultCapture, handler: handler)
+    }
+
+    /// Registers a validated `CaptureHotkey` with macOS, replacing any previously registered hotkey.
+    @discardableResult
+    public func register(
+        hotkey: CaptureHotkey,
+        handler: @escaping @MainActor () -> Void
+    ) -> Bool {
+        guard hotkey.isValid else { return false }
+        return registerHotkey(
+            keyCode: hotkey.keyCode,
+            modifiers: hotkey.carbonModifiers,
             handler: handler
         )
     }

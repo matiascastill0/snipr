@@ -4,8 +4,20 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_NAME="Snipr"
 BUNDLE_ID="com.matiascastill0.snipr"
-VERSION="1.1.0"
-BUILD_NUMBER="2"
+VERSION="1.2.0"
+BUILD_NUMBER="3"
+UNIVERSAL=0
+
+for arg in "$@"; do
+    case "${arg}" in
+        --universal) UNIVERSAL=1 ;;
+        *)
+            echo "Unknown argument: ${arg}" >&2
+            echo "Usage: $0 [--universal]" >&2
+            exit 1
+            ;;
+    esac
+done
 
 DIST_DIR="${ROOT_DIR}/dist"
 APP_BUNDLE="${DIST_DIR}/${APP_NAME}.app"
@@ -16,11 +28,25 @@ RESOURCES_DIR="${CONTENTS_DIR}/Resources"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "${TMP_DIR}"' EXIT INT TERM
 
-echo "==> Building ${APP_NAME} (release + Osize + dead_strip)..."
 cd "${ROOT_DIR}"
-swift build -c release -Xswiftc -Osize -Xlinker -dead_strip
+if [[ "${UNIVERSAL}" -eq 1 ]]; then
+    echo "==> Building ${APP_NAME} (universal arm64 + x86_64 release + Osize + dead_strip)..."
+    swift build -c release --triple arm64-apple-macosx -Xswiftc -Osize -Xlinker -dead_strip
+    swift build -c release --triple x86_64-apple-macosx -Xswiftc -Osize -Xlinker -dead_strip
+    ARM64_BIN="${ROOT_DIR}/.build/arm64-apple-macosx/release/${APP_NAME}"
+    X86_BIN="${ROOT_DIR}/.build/x86_64-apple-macosx/release/${APP_NAME}"
+    if [[ ! -f "${ARM64_BIN}" || ! -f "${X86_BIN}" ]]; then
+        echo "Error: Universal slice binary missing (${ARM64_BIN} / ${X86_BIN})" >&2
+        exit 1
+    fi
+    BINARY_PATH="${TMP_DIR}/${APP_NAME}-universal"
+    lipo -create -output "${BINARY_PATH}" "${ARM64_BIN}" "${X86_BIN}"
+else
+    echo "==> Building ${APP_NAME} (native release + Osize + dead_strip)..."
+    swift build -c release -Xswiftc -Osize -Xlinker -dead_strip
+    BINARY_PATH="${ROOT_DIR}/.build/release/${APP_NAME}"
+fi
 
-BINARY_PATH="${ROOT_DIR}/.build/release/${APP_NAME}"
 if [[ ! -f "${BINARY_PATH}" ]]; then
     echo "Error: Release binary not found at ${BINARY_PATH}" >&2
     exit 1
@@ -310,11 +336,14 @@ codesign --verify --deep --strict --verbose=2 "${APP_BUNDLE}"
 
 BINARY_SIZE="$(du -sh "${MACOS_DIR}/${APP_NAME}" | awk '{print $1}')"
 BUNDLE_SIZE="$(du -sh "${APP_BUNDLE}" | awk '{print $1}')"
+ARCH_INFO="$(lipo -archs "${MACOS_DIR}/${APP_NAME}")"
 
 echo ""
 echo "=========================================="
 echo "  ${APP_NAME}.app bundled successfully"
 echo "=========================================="
+echo "  Version     : ${VERSION} (${BUILD_NUMBER})"
+echo "  Archs       : ${ARCH_INFO}"
 echo "  Bundle Path : ${APP_BUNDLE}"
 echo "  Binary Size : ${BINARY_SIZE}"
 echo "  Bundle Size : ${BUNDLE_SIZE}"

@@ -376,6 +376,8 @@ public struct CapturePreferences: Equatable, Sendable {
     public var showCursorInCapture: Bool
     /// Last directory explicitly selected by the user for saving (used by `⌘S` and Quick Save `⇧⌘S`).
     public var lastSaveDirectoryPath: String?
+    /// Customizable global capture shortcut (defaults to `⌘⇧2`).
+    public var captureHotkey: CaptureHotkey
 
     public init(
         defaultFormat: ExportFormat = .png,
@@ -383,7 +385,8 @@ public struct CapturePreferences: Equatable, Sendable {
         blurStyle: BlurStyle = .solid,
         presentationStyle: PresentationStyle = .compact,
         showCursorInCapture: Bool = false,
-        lastSaveDirectoryPath: String? = nil
+        lastSaveDirectoryPath: String? = nil,
+        captureHotkey: CaptureHotkey = .defaultCapture
     ) {
         self.defaultFormat = defaultFormat
         self.compressionQuality = compressionQuality.isFinite
@@ -393,6 +396,7 @@ public struct CapturePreferences: Equatable, Sendable {
         self.presentationStyle = presentationStyle
         self.showCursorInCapture = showCursorInCapture
         self.lastSaveDirectoryPath = lastSaveDirectoryPath
+        self.captureHotkey = captureHotkey.isValid ? captureHotkey : .defaultCapture
     }
 
     private enum Keys {
@@ -402,6 +406,8 @@ public struct CapturePreferences: Equatable, Sendable {
         static let presentationStyle = "Snipr.presentationStyle"
         static let showCursor = "Snipr.showCursorInCapture"
         static let lastSaveDirectoryPath = "Snipr.lastSaveDirectoryPath"
+        static let captureHotkeyKeyCode = "Snipr.captureHotkeyKeyCode"
+        static let captureHotkeyModifiers = "Snipr.captureHotkeyModifiers"
     }
 
     public static func load(from defaults: UserDefaults = .standard) -> CapturePreferences {
@@ -417,13 +423,33 @@ public struct CapturePreferences: Equatable, Sendable {
         let showCursor = defaults.bool(forKey: Keys.showCursor)
         let lastDir = defaults.string(forKey: Keys.lastSaveDirectoryPath)
 
+        let hotkey: CaptureHotkey
+        if defaults.object(forKey: Keys.captureHotkeyKeyCode) != nil,
+           defaults.object(forKey: Keys.captureHotkeyModifiers) != nil
+        {
+            let rawCode = defaults.integer(forKey: Keys.captureHotkeyKeyCode)
+            let rawMods = defaults.integer(forKey: Keys.captureHotkeyModifiers)
+            if rawCode >= 0, rawMods >= 0 {
+                let candidate = CaptureHotkey(
+                    keyCode: UInt32(rawCode),
+                    carbonModifiers: UInt32(rawMods)
+                )
+                hotkey = candidate.isValid ? candidate : .defaultCapture
+            } else {
+                hotkey = .defaultCapture
+            }
+        } else {
+            hotkey = .defaultCapture
+        }
+
         return CapturePreferences(
             defaultFormat: format,
             compressionQuality: quality,
             blurStyle: blur,
             presentationStyle: presentation,
             showCursorInCapture: showCursor,
-            lastSaveDirectoryPath: lastDir
+            lastSaveDirectoryPath: lastDir,
+            captureHotkey: hotkey
         )
     }
 
@@ -438,5 +464,8 @@ public struct CapturePreferences: Equatable, Sendable {
         } else {
             defaults.removeObject(forKey: Keys.lastSaveDirectoryPath)
         }
+        let safeHotkey = captureHotkey.isValid ? captureHotkey : .defaultCapture
+        defaults.set(Int(safeHotkey.keyCode), forKey: Keys.captureHotkeyKeyCode)
+        defaults.set(Int(safeHotkey.carbonModifiers), forKey: Keys.captureHotkeyModifiers)
     }
 }

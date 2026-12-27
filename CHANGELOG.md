@@ -5,20 +5,26 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-26
+
 ### Added
-- Curved borders and presentation framing (`M` shortcut and Menu Bar default): `Curvo` (12 pt rounded corners with transparent background), `Grafito`, `Claro`, `Océano` (28 pt padded shadow cards), and `Clásico`.
-- Live curved selection preview in `SelectionAndCanvasView` and automatic white-matte compositing when exporting transparent rounded captures to JPEG.
+- Customizable global capture shortcut (`CaptureHotkey`) directly in the Menu Bar popover with conflict rollback, safety validation (blocks plain letters and critical macOS shortcuts), `UserDefaults` persistence, and one-click reset to `⌘⇧2`.
+- Full interactive annotation mobility and editing (`AnnotationGeometry` + snapshot-based `AnnotationHistory`): select, drag, resize rectangle/blur corners and arrow endpoints, edit existing text in place, nudge with arrow keys, change color/size/blur live, and delete individual annotations (`⌫`).
+- Compact opaque curved presentation frame (`Marco`, 16 pt dark-graphite bezel with 12 pt curved corners and soft shadow) as default so curved screenshots paste cleanly into WhatsApp, Teams, and JPEG apps with zero white corner triangles, alongside `Grafito`, `Claro`, `Océano`, transparent `Curvo PNG`, and `Clásico`.
 - Iterative Ramer–Douglas–Peucker polyline simplification (`StrokeSimplifier`) for freehand pen and highlighter strokes (`epsilon = 0.8 pt`).
+- Universal (`arm64` + `x86_64`) bundling (`scripts/bundle.sh --universal`), verified updater (`scripts/update.sh`), manual GitHub Releases link in the Menu Bar popover, and automated Release workflow (`.github/workflows/release.yml`).
+- Cross-Mac portability and hotkey unit test suites (`PortabilityTests`, `CaptureHotkeyTests`, `AnnotationGeometryTests` — 59 tests total).
 - Architecture and performance reference in `docs/ARCHITECTURE.md`.
 
 ### Changed
-- Merged `Curvo` rounded clipping into a single premultiplied BGRA pass in `AnnotationRenderer`, removing a second full-image context allocation.
+- Merged `Curvo PNG` rounded clipping into a single premultiplied BGRA pass in `AnnotationRenderer`, removing a second full-image context allocation.
 - Scoped `CoreImage` blur/pixelate passes to a padded Region of Interest (ROI) and upgraded the CPU Gaussian fallback to SIMD-accelerated `Accelerate.vImageBoxConvolve_ARGB8888`.
 - Switched clipboard copy (`⌘C`) to eager PNG + lazy LZW-compressed TIFF via `NSPasteboardItemDataProvider`.
 - Rewrote `ToastHUDWindow` in pure AppKit (`NSVisualEffectView` + `NSTextField`) to avoid loading SwiftUI at app launch.
-- Enabled `-Xswiftc -Osize`, `-Xlinker -dead_strip`, `strip -u -r`, and lossless `zlib`-9 `.icns` packing in `scripts/bundle.sh`, reducing `Snipr.app` from 1.9 MB to **816 KB** (644 KB binary).
+- Enabled `-Xswiftc -Osize`, `-Xlinker -dead_strip`, `strip -u -r`, and lossless `zlib`-9 `.icns` packing in `scripts/bundle.sh` (keeping native `Snipr.app` under 1 MB).
 
 ### Fixed
+- Replaced SwiftUI `TextField` + `@FocusState` + `.offset(...)` with a native AppKit `NSTextField` wrapper (`InlineAnnotationTextField`) positioned via layout padding so typing inside borderless `.screenSaver` overlays works reliably on the first keystroke.
 - Scoped resize-handle drag gestures before layout positioning in `SelectionAndCanvasView` so handles no longer intercept canvas drawing.
 - Disabled `NSHostingView` safe-area insets and automatic window sizing to eliminate overlay offset on notched displays.
 - Replaced cooperative `NSApplication.shared.activate()` with `NSApp.activate(ignoringOtherApps: true)` for `.accessory` focus behavior, bypassed stale `CGPreflightScreenCaptureAccess` caching, and added `applicationShouldHandleReopen` support.

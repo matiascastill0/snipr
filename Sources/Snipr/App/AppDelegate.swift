@@ -29,6 +29,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var toastHUD: ToastHUDWindow?
     private var reopenObserver: NSObjectProtocol?
     private var isPresentingSavePanel = false
+    private var isRecordingHotkey = false
+
+    private static let releasesURL = URL(string: "https://github.com/matiascastill0/snipr/releases/latest")!
 
     // MARK: - NSApplicationDelegate
 
@@ -41,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         // Brief tactile confirmation on launch so users know Snipr is live in the Menu Bar.
         showToast(
-            message: "Snipr listo · ⌘⇧2",
+            message: "Snipr listo · \(state.preferences.captureHotkey.badgeString)",
             symbol: "camera.viewfinder",
             onScreenFrame: NSScreen.main?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         )
@@ -124,7 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             icon?.isTemplate = true
 
             button.image = icon
-            button.toolTip = "Snipr · Captura de pantalla (⌘⇧2)"
+            button.toolTip = "Snipr · Captura de pantalla (\(state.preferences.captureHotkey.badgeString))"
             button.target = self
             button.action = #selector(togglePopover(_:))
         }
@@ -132,12 +135,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func registerGlobalHotkey() {
-        let registered = hotkeyManager.registerDefaultCaptureHotkey { [weak self] in
+        let hotkey = state.preferences.captureHotkey
+        let registered = hotkeyManager.register(hotkey: hotkey) { [weak self] in
             self?.startCapture()
         }
+        statusItem?.button?.toolTip = "Snipr · Captura de pantalla (\(hotkey.badgeString))"
         if !registered {
-            state.lastStatusMessage = "Atajo ⌘⇧2 en uso por otra app"
+            state.lastStatusMessage = "Atajo \(hotkey.badgeString) en uso por otra app"
         }
+    }
+
+    func setHotkeyRecordingActive(_ recording: Bool) {
+        isRecordingHotkey = recording
+        if recording {
+            hotkeyManager.unregister()
+        } else {
+            registerGlobalHotkey()
+        }
+    }
+
+    @discardableResult
+    func updateCaptureHotkey(_ newHotkey: CaptureHotkey) -> Bool {
+        guard newHotkey.isValid else {
+            state.lastStatusMessage = "Usa ⌘, ⌥ o ⌃ + una tecla válida"
+            return false
+        }
+
+        let previous = state.preferences.captureHotkey
+        isRecordingHotkey = false
+        let registered = hotkeyManager.register(hotkey: newHotkey) { [weak self] in
+            self?.startCapture()
+        }
+
+        if registered {
+            state.preferences.captureHotkey = newHotkey
+            statusItem?.button?.toolTip = "Snipr · Captura de pantalla (\(newHotkey.badgeString))"
+            state.lastStatusMessage = "Atajo actualizado · \(newHotkey.badgeString)"
+            return true
+        }
+
+        // Roll back cleanly so the user is never left without a working shortcut.
+        _ = hotkeyManager.register(hotkey: previous) { [weak self] in
+            self?.startCapture()
+        }
+        state.lastStatusMessage = "Atajo \(newHotkey.badgeString) en uso por otra app"
+        return false
+    }
+
+    func openReleasesPage() {
+        closePopover()
+        NSWorkspace.shared.open(Self.releasesURL)
     }
 
     @objc
@@ -175,6 +222,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             onOpenLoginItems: { [weak self] in
                 self?.openLoginItemsSettings()
             },
+            onSetHotkeyRecording: { [weak self] recording in
+                self?.setHotkeyRecordingActive(recording)
+            },
+            onUpdateHotkey: { [weak self] hotkey in
+                self?.updateCaptureHotkey(hotkey) ?? false
+            },
+            onCheckForUpdates: { [weak self] in
+                self?.openReleasesPage()
+            },
             onQuit: {
                 NSApplication.shared.terminate(nil)
             }
@@ -205,6 +261,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func teardownPopover() {
+        if isRecordingHotkey {
+            setHotkeyRecordingActive(false)
+        }
         popover?.contentViewController = nil
         popover = nil
     }
