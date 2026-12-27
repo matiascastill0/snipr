@@ -219,9 +219,12 @@ public final class ImageExporter: ImageExporting, Sendable {
     }
 
     /// Atomically and exclusively creates a new file inside the validated directory using
-    /// POSIX `open(O_DIRECTORY | O_NOFOLLOW)` + `openat(O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)`.
+    /// descriptor-chained POSIX traversal (`openat(O_DIRECTORY | O_NOFOLLOW)` at every path
+    /// component from `/`) followed by `openat(O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)`
+    /// and `fstat` verification (`S_ISREG`, `st_nlink == 1`, `st_uid == geteuid()`).
     ///
-    /// Immune to TOCTOU file-clobbering races, symlink swaps, and partial-write corruption.
+    /// Immune to ancestor-directory symlink-swap TOCTOU races, hardlink tricks, FIFO blocks,
+    /// file-clobbering collisions, and partial-write corruption.
     public func writeExclusively(
         _ data: Data,
         toDirectoryPath directoryPath: String?,
@@ -232,10 +235,7 @@ public final class ImageExporter: ImageExporting, Sendable {
             throw CocoaError(.fileWriteNoPermission)
         }
 
-        let dirFD = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
-        guard dirFD >= 0 else {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-        }
+        let dirFD = try openDirectoryDescriptorChained(at: directory.path)
         defer { Darwin.close(dirFD) }
 
         let baseName = suggestedFilename(format: format, date: date)
@@ -264,6 +264,15 @@ public final class ImageExporter: ImageExporting, Sendable {
             }
 
             do {
+                var fileStat = stat()
+                guard Darwin.fstat(fd, &fileStat) == 0,
+                      (fileStat.st_mode & S_IFMT) == S_IFREG,
+                      fileStat.st_nlink == 1,
+                      fileStat.st_uid == Darwin.geteuid()
+                else {
+                    throw CocoaError(.fileWriteNoPermission)
+                }
+
                 try data.withUnsafeBytes { rawBuffer in
                     guard let baseAddress = rawBuffer.baseAddress else { return }
                     var remaining = rawBuffer.count
@@ -288,6 +297,52 @@ public final class ImageExporter: ImageExporting, Sendable {
         }
 
         throw CocoaError(.fileWriteFileExists)
+    }
+
+    /// Walks every component of an already-canonicalized absolute directory path from `/`
+    /// using `openat(..., O_RDONLY | O_DIRECTORY | O_NOFOLLOW)` so no ancestor component can
+    /// be swapped for a symlink between validation and file creation.
+    private func openDirectoryDescriptorChained(at canonicalPath: String) throws -> Int32 {
+        guard canonicalPath.hasPrefix("/"), !canonicalPath.contains("\0") else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+
+        var components = canonicalPath
+            .split(separator: "/", omittingEmptySubsequences: true)
+            .map(String.init)
+        guard !components.contains(".."), !components.contains(".") else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+
+        // Apple's `URL.resolvingSymlinksInPath()` strips `/private` back to the SIP-protected
+        // root symlinks `/var`, `/tmp`, `/etc`. Rewrite index 0 to `/private/*` so every hop
+        // below `/` stays strictly `O_NOFOLLOW`.
+        if let first = components.first, ["var", "tmp", "etc"].contains(first) {
+            components.insert("private", at: 0)
+        }
+
+        var currentFD = Darwin.open("/", O_RDONLY | O_DIRECTORY)
+        guard currentFD >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+
+        for component in components {
+            let nextFD = Darwin.openat(currentFD, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+            Darwin.close(currentFD)
+            guard nextFD >= 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            var dirStat = stat()
+            guard Darwin.fstat(nextFD, &dirStat) == 0,
+                  (dirStat.st_mode & S_IFMT) == S_IFDIR
+            else {
+                Darwin.close(nextFD)
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            currentFD = nextFD
+        }
+
+        return currentFD
     }
 
     /// Returns a collision-free file URL inside `directory` so Quick Save never overwrites

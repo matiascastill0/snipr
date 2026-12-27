@@ -23,15 +23,16 @@ jobs:
       - name: Run Swift Testing suite
         run: |
           swift build --build-tests
-          for suite in AnnotationHistory AnnotationGeometry CaptureHotkey Portability StrokeSimplifier ImageExporter AnnotationRenderer VisionTextRecognitionService; do
+          for suite in AnnotationHistory AnnotationGeometry CaptureHotkey Portability SecurityAudit StrokeSimplifier ImageExporter AnnotationRenderer VisionTextRecognitionService; do
             echo "==> Running suite: ${suite}"
             perl -e 'alarm 90; exec @ARGV' swift test --skip-build --disable-xctest --enable-swift-testing --filter "${suite}"
           done
 
       - name: Build Universal Snipr.app (arm64 + x86_64)
         run: |
-          chmod +x scripts/bundle.sh
+          chmod +x scripts/bundle.sh scripts/security-check.sh
           ./scripts/bundle.sh --universal
+          ./scripts/security-check.sh dist/Snipr.app
           lipo -info dist/Snipr.app/Contents/MacOS/Snipr
 
       - name: Archive and compute SHA-256 checksum

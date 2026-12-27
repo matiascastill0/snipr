@@ -82,16 +82,37 @@ curl --fail --location --proto '=https' --tlsv1.2 -sS "${BASE_URL}/Snipr-macOS.z
 curl --fail --location --proto '=https' --tlsv1.2 -sS "${BASE_URL}/Snipr-macOS.zip.sha256" -o "${SHA_PATH}"
 
 echo "==> Verifying SHA-256 checksum..."
+if [[ "$(wc -l < "${SHA_PATH}" | tr -d ' ')" -ne 1 ]] || ! grep -Eq '^[0-9a-f]{64}  Snipr-macOS\.zip$' "${SHA_PATH}"; then
+    echo "Error: Malformed SHA-256 checksum manifest." >&2
+    exit 1
+fi
 (cd "${TMP_DIR}" && shasum -a 256 -c Snipr-macOS.zip.sha256)
 
-echo "==> Extracting and verifying app signature..."
+echo "==> Extracting and auditing app bundle..."
 ditto -x -k "${ZIP_PATH}" "${STAGING_DIR}"
 EXTRACTED_APP="${STAGING_DIR}/${APP_NAME}.app"
 if [[ ! -d "${EXTRACTED_APP}" || -L "${EXTRACTED_APP}" ]]; then
     echo "Error: Invalid Snipr.app bundle in release archive." >&2
     exit 1
 fi
+if [[ -n "$(find "${EXTRACTED_APP}" -type l)" ]]; then
+    echo "Error: Refusing bundle containing unexpected symbolic links." >&2
+    exit 1
+fi
+if [[ -n "$(find "${EXTRACTED_APP}" -perm +6000)" ]]; then
+    echo "Error: Refusing bundle containing setuid/setgid files." >&2
+    exit 1
+fi
+BUNDLE_ID="$(plutil -extract CFBundleIdentifier raw "${EXTRACTED_APP}/Contents/Info.plist")"
+if [[ "${BUNDLE_ID}" != "com.matiascastill0.snipr" ]]; then
+    echo "Error: Unexpected CFBundleIdentifier (${BUNDLE_ID})." >&2
+    exit 1
+fi
 codesign --verify --deep --strict "${EXTRACTED_APP}"
+if ! codesign -dv "${EXTRACTED_APP}" 2>&1 | grep -q "flags=.*runtime"; then
+    echo "Error: Release bundle is missing Hardened Runtime flag." >&2
+    exit 1
+fi
 
 EXEC_PATTERN="${TARGET_APP}/Contents/MacOS/${APP_NAME}"
 if pgrep -f "${EXEC_PATTERN}" >/dev/null 2>&1; then
