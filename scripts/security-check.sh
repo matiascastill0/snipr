@@ -34,14 +34,15 @@ fi
 
 echo "==> [Security Gate] Verifying code signature & Hardened Runtime..."
 codesign --verify --deep --strict "${BUNDLE_PATH}"
-if ! codesign -dv "${BUNDLE_PATH}" 2>&1 | grep -q "flags=.*runtime"; then
+CODESIGN_INFO="$(codesign -dv "${BUNDLE_PATH}" 2>&1)"
+if [[ "${CODESIGN_INFO}" != *"flags="*"runtime"* ]]; then
     echo "FAIL: Hardened Runtime flag missing from ${BUNDLE_PATH}" >&2
     exit 1
 fi
 
 echo "==> [Security Gate] Verifying zero linked networking frameworks..."
 LINKED_LIBS="$(otool -L "${BINARY_PATH}")"
-if echo "${LINKED_LIBS}" | grep -Eqi "(CFNetwork|Network\.framework|WebKit|libcurl|libssl|libcrypto)"; then
+if printf '%s\n' "${LINKED_LIBS}" | grep -Eqi "(CFNetwork|Network\.framework|WebKit|libcurl|libssl|libcrypto)"; then
     echo "FAIL: Forbidden networking library linked into Snipr binary:" >&2
     echo "${LINKED_LIBS}" >&2
     exit 1
@@ -49,7 +50,7 @@ fi
 
 echo "==> [Security Gate] Verifying zero URLSession / socket client symbols..."
 UNDEFINED_SYMS="$(nm -u "${BINARY_PATH}")"
-if echo "${UNDEFINED_SYMS}" | grep -Eq "(NSURLSession|nw_connection|CFHTTPMessage|CFReadStreamCreateForHTTPRequest)"; then
+if printf '%s\n' "${UNDEFINED_SYMS}" | grep -Eq "(NSURLSession|nw_connection|CFHTTPMessage|CFReadStreamCreateForHTTPRequest)"; then
     echo "FAIL: Forbidden networking symbols referenced in Snipr binary." >&2
     exit 1
 fi

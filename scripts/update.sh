@@ -109,7 +109,8 @@ if [[ "${BUNDLE_ID}" != "com.matiascastill0.snipr" ]]; then
     exit 1
 fi
 codesign --verify --deep --strict "${EXTRACTED_APP}"
-if ! codesign -dv "${EXTRACTED_APP}" 2>&1 | grep -q "flags=.*runtime"; then
+CODESIGN_INFO="$(codesign -dv "${EXTRACTED_APP}" 2>&1)"
+if [[ "${CODESIGN_INFO}" != *"flags="*"runtime"* ]]; then
     echo "Error: Release bundle is missing Hardened Runtime flag." >&2
     exit 1
 fi
