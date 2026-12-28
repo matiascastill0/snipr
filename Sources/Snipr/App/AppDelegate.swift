@@ -13,6 +13,7 @@ import SwiftUI
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private static let initialAutoLaunchFlagKey = "Snipr.didConfigureInitialLaunchAtLogin"
+    private static let launchAtLoginWantedKey = "Snipr.launchAtLoginWanted"
     private static let logger = Logger(subsystem: "com.matiascastill0.snipr", category: "lifecycle")
 
     let state = SniprState()
@@ -27,6 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     // Allocated strictly on demand and torn down immediately when idle.
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
+    private var fallbackWindow: NSPanel?
+    private var fallbackWindowCloseObserver: NSObjectProtocol?
     private var overlayController: CaptureOverlayController?
     private var toastHUD: ToastHUDWindow?
     private var reopenObserver: NSObjectProtocol?
@@ -49,12 +52,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         installSystemLifecycleObservers()
         Self.logger.info("Snipr launched cleanly")
 
-        // Brief tactile confirmation on launch so users know Snipr is live in the Menu Bar.
-        showToast(
-            message: "Snipr listo · \(state.preferences.captureHotkey.badgeString)",
-            symbol: "camera.viewfinder",
-            onScreenFrame: NSScreen.main?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        )
+        // Open the UI immediately on interactive launch (Spotlight / Applications / Finder)
+        // so double-clicking Snipr always gives unmistakable visual confirmation — even on
+        // notched MacBooks where menu bar icons may be clipped. Stay quiet on boot auto-launch.
+        let isRelaunch = CommandLine.arguments.contains("--relaunch")
+        let isLikelyBootAutoLaunch = ProcessInfo.processInfo.systemUptime < 90
+        if !isRelaunch && !isLikelyBootAutoLaunch {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(120))
+                self?.showPopover()
+            }
+        } else {
+            showToast(
+                message: "Snipr listo · \(state.preferences.captureHotkey.badgeString)",
+                symbol: "camera.viewfinder",
+                onScreenFrame: NSScreen.main?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+            )
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -147,24 +161,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     // MARK: - Always-On Launch at Login
 
-    /// On first launch from `/Applications`, registers Snipr with `SMAppService.mainApp`
-    /// once so the user never has to manually reopen it after rebooting. Respects any
-    /// subsequent manual toggle by the user via `UserDefaults`.
+    /// Registers Snipr with `SMAppService.mainApp` on first launch from `/Applications`,
+    /// and repairs registration if an ad-hoc rebuild invalidated the previous CDHash while
+    /// the user still wants Launch at Login enabled.
     private func configureInitialLaunchAtLoginIfNeeded() {
         let defaults = UserDefaults.standard
-        if !defaults.bool(forKey: Self.initialAutoLaunchFlagKey),
-           launchAtLoginManager.isInstalledInApplicationsFolder() {
-            defaults.set(true, forKey: Self.initialAutoLaunchFlagKey)
-            if let updated = try? launchAtLoginManager.setEnabled(true) {
-                state.launchAtLoginStatus = updated
-                return
-            }
+        if defaults.object(forKey: Self.launchAtLoginWantedKey) == nil {
+            defaults.set(true, forKey: Self.launchAtLoginWantedKey)
         }
-        state.launchAtLoginStatus = launchAtLoginManager.currentStatus()
+        defaults.set(true, forKey: Self.initialAutoLaunchFlagKey)
+
+        let wanted = defaults.bool(forKey: Self.launchAtLoginWantedKey)
+        let current = launchAtLoginManager.currentStatus()
+        if wanted,
+           current == .notRegistered,
+           launchAtLoginManager.isInstalledInApplicationsFolder(),
+           let updated = try? launchAtLoginManager.setEnabled(true)
+        {
+            state.launchAtLoginStatus = updated
+            return
+        }
+        state.launchAtLoginStatus = current
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
-        UserDefaults.standard.set(true, forKey: Self.initialAutoLaunchFlagKey)
+        let defaults = UserDefaults.standard
+        defaults.set(true, forKey: Self.initialAutoLaunchFlagKey)
+        defaults.set(enabled, forKey: Self.launchAtLoginWantedKey)
         do {
             state.launchAtLoginStatus = try launchAtLoginManager.setEnabled(enabled)
             state.lastStatusMessage = enabled ? "Inicio automático activado" : "Inicio automático desactivado"
@@ -259,22 +282,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             existing.performClose(sender)
             return
         }
+        if fallbackWindow != nil {
+            closePopover()
+            return
+        }
         showPopover()
     }
 
-    private func showPopover() {
-        guard let button = statusItem?.button else { return }
-
-        if let existing = popover, existing.isShown {
-            NSApp.activate(ignoringOtherApps: true)
-            existing.contentViewController?.view.window?.makeKey()
-            return
-        }
-
-        state.hasScreenPermission = captureService.hasScreenRecordingPermission()
-        state.launchAtLoginStatus = launchAtLoginManager.currentStatus()
-
-        let menuBarView = MenuBarView(
+    private func makeMenuBarView() -> MenuBarView {
+        MenuBarView(
             state: state,
             onStartCapture: { [weak self] in
                 self?.startCapture()
@@ -301,18 +317,82 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 NSApplication.shared.terminate(nil)
             }
         )
+    }
 
-        let hostingController = NSHostingController(rootView: menuBarView)
-        let pop = NSPopover()
-        pop.behavior = .transient
-        pop.animates = true
-        pop.delegate = self
-        pop.contentViewController = hostingController
-        popover = pop
+    /// Returns `true` when the Menu Bar status item button is actually visible on screen
+    /// (not clipped behind a MacBook notch or detached from its window).
+    private func isStatusItemButtonVisible(_ button: NSStatusBarButton) -> Bool {
+        guard let window = button.window,
+              window.isVisible,
+              button.bounds.width > 1,
+              window.frame.width > 1,
+              let screen = window.screen ?? NSScreen.main
+        else {
+            return false
+        }
+        return screen.frame.intersects(window.frame)
+    }
 
+    private func showPopover() {
+        if let existing = popover, existing.isShown {
+            NSApp.activate(ignoringOtherApps: true)
+            existing.contentViewController?.view.window?.makeKey()
+            return
+        }
+        if let existingWindow = fallbackWindow {
+            NSApp.activate(ignoringOtherApps: true)
+            existingWindow.makeKeyAndOrderFront(nil)
+            return
+        }
+
+        state.hasScreenPermission = captureService.hasScreenRecordingPermission()
+        state.launchAtLoginStatus = launchAtLoginManager.currentStatus()
+
+        let hostingController = NSHostingController(rootView: makeMenuBarView())
+
+        if let button = statusItem?.button, isStatusItemButtonVisible(button) {
+            let pop = NSPopover()
+            pop.behavior = .transient
+            pop.animates = true
+            pop.delegate = self
+            pop.contentViewController = hostingController
+            popover = pop
+
+            NSApp.activate(ignoringOtherApps: true)
+            pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            pop.contentViewController?.view.window?.makeKey()
+            return
+        }
+
+        // Fallback when the Menu Bar icon is hidden behind a MacBook notch or overflow:
+        // present a clean floating utility window centered on the active screen.
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 310, height: 520),
+            styleMask: [.titled, .closable, .utilityWindow],
+            backing: .buffered,
+            defer: false
+        )
+        panel.title = "Snipr"
+        panel.isFloatingPanel = true
+        panel.level = .floating
+        panel.isReleasedWhenClosed = false
+        panel.contentViewController = hostingController
+        panel.setContentSize(hostingController.view.fittingSize)
+        panel.center()
+
+        fallbackWindowCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: panel,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.teardownPopover()
+            }
+        }
+
+        fallbackWindow = panel
         NSApp.activate(ignoringOtherApps: true)
-        pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        pop.contentViewController?.view.window?.makeKey()
+        panel.makeKeyAndOrderFront(nil)
     }
 
     nonisolated func popoverDidClose(_ notification: Notification) {
@@ -323,6 +403,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func closePopover() {
         popover?.performClose(nil)
+        fallbackWindow?.orderOut(nil)
         teardownPopover()
     }
 
@@ -330,6 +411,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if isRecordingHotkey {
             setHotkeyRecordingActive(false)
         }
+        if let observer = fallbackWindowCloseObserver {
+            NotificationCenter.default.removeObserver(observer)
+            fallbackWindowCloseObserver = nil
+        }
+        fallbackWindow?.orderOut(nil)
+        fallbackWindow?.contentViewController = nil
+        fallbackWindow = nil
         popover?.contentViewController = nil
         popover = nil
     }
@@ -356,7 +444,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             teardownOverlay()
         }
 
-        let popoverWasOpen = popover?.isShown ?? false
+        let popoverWasOpen = (popover?.isShown ?? false) || (fallbackWindow != nil)
         closePopover()
 
         state.isCapturing = true

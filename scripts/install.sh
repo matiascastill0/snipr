@@ -69,6 +69,13 @@ if ! mv "${STAGING_DIR}/${APP_NAME}.app" "${TARGET_APP}"; then
     exit 1
 fi
 
+echo "==> Cleaning duplicate build copy and refreshing LaunchServices..."
+rm -rf "${ROOT_DIR}/dist/${APP_NAME}.app"
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+if [[ -x "${LSREGISTER}" ]]; then
+    "${LSREGISTER}" -f "${TARGET_APP}" >/dev/null 2>&1 || true
+fi
+
 echo "==> Launching ${TARGET_APP}..."
 open "${TARGET_APP}"
 
