@@ -23,7 +23,7 @@ Every CI build and release runs [`scripts/security-check.sh`](scripts/security-c
 ### Permissions
 - **Screen Recording (required):** Used only when you trigger a capture.
 - **Accessibility (not required):** Global hotkeys use `Carbon.HIToolbox` (`RegisterEventHotKey`), not `CGEventTap`.
-- **Login Items (optional):** Launch at Login uses `ServiceManagement.SMAppService.mainApp` with no hidden LaunchAgents or helper binaries.
+- **Login Items (optional):** Launch at Login uses a transparent, user-controlled LaunchAgent plist at `~/Library/LaunchAgents/com.matiascastill0.snipr.plist` (`RunAtLoad = true`, `KeepAlive = false`, `LimitLoadToSessionType = Aqua`, launching `/Applications/Snipr.app/Contents/MacOS/Snipr --background`). Written atomically without following symlinks and deleted cleanly when toggled off in the Menu Bar. No helper daemons or privileged background services exist.
 
 ### Redaction & OCR
 - **Solid (`Sólido`, default):** Fills integral pixel bounds with an opaque matte color (`setShouldAntialias(false)`). This permanently destroys underlying pixel data and is the only mode recommended for passwords, API keys, tokens, and regulated PII.

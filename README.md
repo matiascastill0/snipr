@@ -37,7 +37,7 @@ Measured on Apple Silicon (`arm64`, macOS 15+ SDK, Swift 6.0.3):
 | External dependencies | **0** (Apple system frameworks only) |
 | Idle CPU | **0.0%** (passive Carbon hotkey + `NSStatusItem`, zero timers) |
 | Network permissions / calls | **None** |
-| Unit tests (`swift test`) | **68 tests** across 10 suites passing in ~0.8 s |
+| Unit tests (`swift test`) | **69 tests** across 10 suites passing in ~0.8 s |
 
 ## Features
 
@@ -47,7 +47,7 @@ Measured on Apple Silicon (`arm64`, macOS 15+ SDK, Swift 6.0.3):
 - **Customizable global shortcut:** defaults to `⌘⇧2` and can be changed directly from the Menu Bar popover (*Preferencias → Atajo de captura*) with conflict rollback and one-click reset.
 - **Offline OCR (`O`):** runs Apple `Vision` in memory on the cropped selection after applying any active redactions, copying extracted text to the clipboard.
 - **Fast clipboard & disk export:** writes PNG with 144 DPI Retina metadata and serves LZW-compressed TIFF lazily on demand (`NSPasteboardItemDataProvider`). Saves to PNG, JPEG, HEIC, or TIFF (`⌘S`), or writes directly to the last folder with `⇧⌘S` using exclusive POSIX file creation (`0600`).
-- **Always-on, low-overhead idle:** registers natively with `SMAppService.mainApp` (Login Items), tears down popovers and overlays on close, and drops the Metal `CIContext` after each export.
+- **Always-on, low-overhead idle:** registers a clean user LaunchAgent (`~/Library/LaunchAgents/com.matiascastill0.snipr.plist`, `KeepAlive = false`) so ad-hoc and release builds auto-start reliably across reboots, tears down popovers and overlays on close, and drops the Metal `CIContext` after each export.
 
 ## Install
 

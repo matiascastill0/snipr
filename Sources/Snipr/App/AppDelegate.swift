@@ -54,15 +54,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         // Open the UI immediately on interactive launch (Spotlight / Applications / Finder)
         // so double-clicking Snipr always gives unmistakable visual confirmation — even on
-        // notched MacBooks where menu bar icons may be clipped. Stay quiet on boot auto-launch.
+        // notched MacBooks where menu bar icons may be clipped. Stay quiet when launched by
+        // macOS at login (`--background`) or during an internal `--relaunch`.
+        let isBackground = CommandLine.arguments.contains("--background")
         let isRelaunch = CommandLine.arguments.contains("--relaunch")
-        let isLikelyBootAutoLaunch = ProcessInfo.processInfo.systemUptime < 90
-        if !isRelaunch && !isLikelyBootAutoLaunch {
+        if !isBackground && !isRelaunch {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(120))
                 self?.showPopover()
             }
-        } else {
+        } else if isRelaunch {
             showToast(
                 message: "Snipr listo · \(state.preferences.captureHotkey.badgeString)",
                 symbol: "camera.viewfinder",
@@ -161,9 +162,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     // MARK: - Always-On Launch at Login
 
-    /// Registers Snipr with `SMAppService.mainApp` on first launch from `/Applications`,
-    /// and repairs registration if an ad-hoc rebuild invalidated the previous CDHash while
-    /// the user still wants Launch at Login enabled.
+    /// Ensures `~/Library/LaunchAgents/com.matiascastill0.snipr.plist` is registered when
+    /// installed in `/Applications` and the user has Launch at Login enabled (default: on).
+    /// Automatically repairs the plist if the app path changed or after an upgrade.
     private func configureInitialLaunchAtLoginIfNeeded() {
         let defaults = UserDefaults.standard
         if defaults.object(forKey: Self.launchAtLoginWantedKey) == nil {
@@ -174,7 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let wanted = defaults.bool(forKey: Self.launchAtLoginWantedKey)
         let current = launchAtLoginManager.currentStatus()
         if wanted,
-           current == .notRegistered,
+           current != .enabled,
            launchAtLoginManager.isInstalledInApplicationsFolder(),
            let updated = try? launchAtLoginManager.setEnabled(true)
         {

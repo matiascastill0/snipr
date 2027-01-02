@@ -136,4 +136,55 @@ struct RobustnessTests {
             #expect(persistentAttempts.withLock { $0 } == 2)
         }
     }
+
+    @Test("LaunchAtLoginManager writes valid Aqua LaunchAgent plist, removes on disable, and refuses symlinks")
+    func launchAtLoginManagerWritesAndRemovesLaunchAgentSafely() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent(
+            "SniprLaunchAgentTest-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let fakeApp = URL(fileURLWithPath: "/Applications/Snipr.app", isDirectory: true)
+        let fakeExec = "/Applications/Snipr.app/Contents/MacOS/Snipr"
+        let manager = LaunchAtLoginManager(
+            launchAgentsDirectory: tempDir,
+            executablePath: fakeExec,
+            bundleURL: fakeApp
+        )
+
+        #expect(manager.isInstalledInApplicationsFolder())
+        #expect(manager.currentStatus() == .notRegistered)
+
+        // Enable writes valid XML LaunchAgent plist.
+        let enabledStatus = try manager.setEnabled(true)
+        #expect(enabledStatus == .enabled)
+        #expect(manager.currentStatus() == .enabled)
+
+        let data = try Data(contentsOf: manager.plistURL)
+        let plist = try #require(
+            PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        )
+        #expect(plist["Label"] as? String == LaunchAtLoginManager.agentLabel)
+        #expect(plist["ProgramArguments"] as? [String] == [fakeExec, "--background"])
+        #expect(plist["RunAtLoad"] as? Bool == true)
+        #expect(plist["KeepAlive"] as? Bool == false)
+        #expect(plist["ProcessType"] as? String == "Interactive")
+        #expect(plist["LimitLoadToSessionType"] as? String == "Aqua")
+
+        // Disable removes the plist cleanly.
+        let disabledStatus = try manager.setEnabled(false)
+        #expect(disabledStatus == .notRegistered)
+        #expect(!fm.fileExists(atPath: manager.plistURL.path))
+
+        // Symlink at plist target must be refused without overwriting target file.
+        let victim = tempDir.appendingPathComponent("victim.plist")
+        try Data("do-not-touch".utf8).write(to: victim)
+        try fm.createSymbolicLink(at: manager.plistURL, withDestinationURL: victim)
+        #expect(throws: Error.self) {
+            _ = try manager.setEnabled(true)
+        }
+        #expect(try Data(contentsOf: victim) == Data("do-not-touch".utf8))
+    }
 }
